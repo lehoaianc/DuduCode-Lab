@@ -156,4 +156,17 @@ magic(5)
     });
     expect(res.usedApis).toEqual([]);
   });
+
+  it('deduplicates diagnostics inside def on_loop() without double-reporting lines', () => {
+    const res = checkSourcePreFlight(
+      'def on_loop():\n    wheels.strafe(50)\n    magnet.down()\n',
+      baseConfig
+    );
+    expect(res.ok).toBe(false);
+    expect(res.errors).toHaveLength(2);
+    expect(res.errors.map((e) => [e.line, e.api])).toEqual([
+      [2, 'wheels.strafe'],
+      [3, 'magnet.down'],
+    ]);
+  });
 });

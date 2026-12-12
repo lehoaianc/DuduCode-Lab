@@ -130,7 +130,7 @@ describe('physics2D — 2-slot manipulators & cargo capacity', () => {
     const arena = makeArena({
       startPose: { position: { x: 1.0, y: 1.0 }, headingRad: 0 },
       objects: [
-        { id: 'core1', kind: 'energy_core', x: 1.25, y: 1.0, radiusM: 0.08, color: 'green' },
+        { id: 'core1', kind: 'energy_core', x: 1.25, y: 1.0, radiusM: 0.08, color: 'yellow' },
       ],
     });
 
@@ -167,13 +167,13 @@ describe('physics2D — 2-slot manipulators & cargo capacity', () => {
     expect(magnetWorld.callApi('magnet.is_holding', []).value).toBe(false);
   });
 
-  it('respects chassis cargoCapacity and launches up to 3 balls at once on catapult_launcher', () => {
-    const cubes = Array.from({ length: 6 }, (_, i) => ({
+  it('caps roller_intake + catapult_launcher at 2 balls regardless of chassis and blocks intake.reverse', () => {
+    const cubes = Array.from({ length: 4 }, (_, i) => ({
       id: `c${i + 1}`,
       kind: 'cube' as const,
       x: 0.8 + i * 0.22,
       y: 1.0,
-      radiusM: 0.06,
+      radiusM: 0.048,
       color: 'blue' as const,
     }));
 
@@ -190,18 +190,19 @@ describe('physics2D — 2-slot manipulators & cargo capacity', () => {
     cargoCatapult.callApi('intake.on', []);
     cargoCatapult.callApi('wheels.drive', [100]);
     stepMany(cargoCatapult, 55);
-    expect(cargoCatapult.callApi('intake.count', []).value).toBe(5);
-    expect(cargoCatapult.callApi('catapult.is_ready', []).value).toBe(true);
-
-    // One launch fires a batch of up to 3 balls at once
-    expect(cargoCatapult.callApi('catapult.launch', []).value).toBe(true);
     expect(cargoCatapult.callApi('intake.count', []).value).toBe(2);
+    expect(cargoCatapult.callApi('catapult.is_ready', []).value).toBe(true);
+    expect(() => cargoCatapult.callApi('intake.reverse', [])).toThrowError(
+      'errors.runtime.missingHardware'
+    );
+
+    // One launch fires both collected balls at once
+    expect(cargoCatapult.callApi('catapult.launch', []).value).toBe(true);
+    expect(cargoCatapult.callApi('intake.count', []).value).toBe(0);
     expect(cargoCatapult.callApi('catapult.is_ready', []).value).toBe(false);
 
     stepMany(cargoCatapult, 20);
     expect(cargoCatapult.callApi('catapult.is_ready', []).value).toBe(true);
-    expect(cargoCatapult.callApi('catapult.launch', []).value).toBe(true);
-    expect(cargoCatapult.callApi('intake.count', []).value).toBe(0);
   });
 });
 

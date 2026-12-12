@@ -56,16 +56,41 @@ describe('robotCatalog — 18-part inventory', () => {
 });
 
 describe('robotCatalog — derived stats & physical trade-offs', () => {
-  it('gives distinct cargo capacities and speed/push trade-offs across all 4 chassis', () => {
+  it('derives cargoCapacity from mounted tools (not chassis) and preserves frame trade-offs', () => {
     const scout = computeRobotStats(base);
     const uchannel = computeRobotStats({ ...base, chassis: 'uchannel' });
     const cargo = computeRobotStats({ ...base, chassis: 'cargo' });
     const titan = computeRobotStats({ ...base, chassis: 'titan' });
 
+    // Servo claw holds 1 regardless of chassis
     expect(scout.cargoCapacity).toBe(1);
-    expect(uchannel.cargoCapacity).toBe(3);
-    expect(cargo.cargoCapacity).toBe(5);
-    expect(titan.cargoCapacity).toBe(2);
+    expect(uchannel.cargoCapacity).toBe(1);
+    expect(cargo.cargoCapacity).toBe(1);
+    expect(titan.cargoCapacity).toBe(1);
+
+    // Roller intake & catapult launcher cap at 2 on ALL chassis, and catapult locks intake.reverse
+    for (const chassis of CHASSIS_IDS) {
+      const intakeOnly = computeRobotStats({
+        ...base,
+        chassis,
+        frontTool: 'roller_intake',
+        topTool: 'none',
+      });
+      expect(intakeOnly.cargoCapacity).toBe(2);
+      expect(intakeOnly.unlockedAPIs).toContain('intake.reverse');
+
+      const catapult = computeRobotStats({
+        ...base,
+        chassis,
+        frontTool: 'roller_intake',
+        topTool: 'catapult_launcher',
+      });
+      expect(catapult.cargoCapacity).toBe(2);
+      expect(catapult.unlockedAPIs).not.toContain('intake.reverse');
+    }
+
+    expect(computeRobotStats({ ...base, frontTool: 'none' }).cargoCapacity).toBe(0);
+    expect(computeRobotStats({ ...base, frontTool: 'pusher_plow' }).cargoCapacity).toBe(0);
 
     expect(scout.maxSpeed).toBeGreaterThan(uchannel.maxSpeed);
     expect(uchannel.maxSpeed).toBeGreaterThan(titan.maxSpeed);

@@ -3,6 +3,7 @@ import type { EngineModuleManifest } from './types';
 export * from './types';
 export * from './errors';
 export * from './robotCatalog';
+export * from './robotGeometry';
 export * from './interpreter';
 export * from './preFlightChecker';
 export * from './ftcJavaTranspiler';

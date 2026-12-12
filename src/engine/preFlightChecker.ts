@@ -237,12 +237,24 @@ export function checkPreFlight(program: Program, config: RobotConfig): PreFlight
   };
 
   visitBlock(program.body);
-  if (program.onLoop) visitBlock(program.onLoop.body);
+  if (program.onLoop && !program.body.includes(program.onLoop)) {
+    visitBlock(program.onLoop.body);
+  }
 
   errors.sort((a, b) => a.line - b.line || a.column - b.column);
+  const seen = new Set<string>();
+  const uniqueErrors: PreFlightIssue[] = [];
+  for (const err of errors) {
+    const signature = `${err.key}|${err.line}|${err.column}|${err.api ?? ''}|${JSON.stringify(err.params)}`;
+    if (!seen.has(signature)) {
+      seen.add(signature);
+      uniqueErrors.push(err);
+    }
+  }
+
   return {
-    ok: errors.length === 0,
-    errors,
+    ok: uniqueErrors.length === 0,
+    errors: uniqueErrors,
     usedApis: [...usedApiSet],
   };
 }

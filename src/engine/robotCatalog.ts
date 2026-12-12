@@ -72,8 +72,8 @@ export type HardwareApi =
 export type SystemApi = 'mission.active' | 'key.pressed' | 'key.just_pressed';
 export type RobotApi = HardwareApi | SystemApi;
 
-export type SensorColor = 'red' | 'blue' | 'green' | 'yellow' | 'black' | 'none';
-export const SENSOR_COLORS: readonly SensorColor[] = ['red', 'blue', 'green', 'yellow', 'black', 'none'];
+export type SensorColor = 'red' | 'blue' | 'yellow' | 'black' | 'none';
+export const SENSOR_COLORS: readonly SensorColor[] = ['red', 'blue', 'yellow', 'black', 'none'];
 
 export type ValueTypeName = 'number' | 'string' | 'boolean' | 'none';
 
@@ -143,7 +143,6 @@ export interface ChassisPart extends BasePart<ChassisId, 'chassis'> {
   readonly turnMultiplier: number;
   readonly hitbox: { readonly widthM: number; readonly lengthM: number };
   readonly pushPower: number;
-  readonly cargoCapacity: number;
 }
 
 export interface DrivetrainPart extends BasePart<DrivetrainId, 'drivetrain'> {
@@ -204,7 +203,6 @@ export const PART_CATALOG: Catalog = {
     turnMultiplier: 1.2,
     hitbox: { widthM: 0.28, lengthM: 0.3 },
     pushPower: 1,
-    cargoCapacity: 1,
   },
   uchannel: {
     id: 'uchannel',
@@ -218,7 +216,6 @@ export const PART_CATALOG: Catalog = {
     turnMultiplier: 1.0,
     hitbox: { widthM: 0.34, lengthM: 0.36 },
     pushPower: 2,
-    cargoCapacity: 3,
   },
   cargo: {
     id: 'cargo',
@@ -232,7 +229,6 @@ export const PART_CATALOG: Catalog = {
     turnMultiplier: 0.82,
     hitbox: { widthM: 0.36, lengthM: 0.46 },
     pushPower: 2,
-    cargoCapacity: 5,
   },
   titan: {
     id: 'titan',
@@ -246,7 +242,6 @@ export const PART_CATALOG: Catalog = {
     turnMultiplier: 0.85,
     hitbox: { widthM: 0.44, lengthM: 0.42 },
     pushPower: 4,
-    cargoCapacity: 2,
   },
 
   // ── 2. DRIVETRAIN (4) ────────────────────────────────────────────────────
@@ -594,6 +589,17 @@ export function computeRobotStats(config: RobotConfig): RobotStats {
   const weightKg = parts.reduce((sum, part) => sum + part.weightKg, 0);
   const batteryDrawMultiplier = parts.reduce((product, part) => product * part.batteryDrawMultiplier, 1);
   const unlocked = new Set<HardwareApi>(parts.flatMap((part) => part.apis));
+  // Catapult feeds balls one-way up the ramp into the rear cradle; reverse eject is disabled
+  if (config.topTool === 'catapult_launcher') {
+    unlocked.delete('intake.reverse');
+  }
+
+  const cargoCapacity =
+    config.frontTool === 'roller_intake'
+      ? 2
+      : config.frontTool === 'servo_claw' || config.frontTool === 'magnetic_picker'
+        ? 1
+        : 0;
 
   return {
     weightKg,
@@ -609,7 +615,7 @@ export function computeRobotStats(config: RobotConfig): RobotStats {
       drivetrain.pushBonus +
       (frontTool?.pushBonus ?? 0) +
       (topTool?.pushBonus ?? 0),
-    cargoCapacity: chassis.cargoCapacity,
+    cargoCapacity,
     toolActiveDrawPerSec: (frontTool?.activeDrawPerSec ?? 0) + (topTool?.activeDrawPerSec ?? 0),
     hitbox: {
       widthM:

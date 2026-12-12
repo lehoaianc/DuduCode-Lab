@@ -661,7 +661,6 @@ export function transpileToFtcJava(
         emitter.push('int b = colorSensor.blue();');
         emitter.push('if (r > 180 && g > 150 && b < 80) return "yellow";');
         emitter.push('if (r > g && r > b && r > 100) return "red";');
-        emitter.push('if (g > r && g > b && g > 100) return "green";');
         emitter.push('if (b > r && b > g && b > 100) return "blue";');
         emitter.push('if (r < 40 && g < 40 && b < 40) return "black";');
         emitter.push('return "none";');

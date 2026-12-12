@@ -102,7 +102,7 @@ def on_loop():
       widthM: 3.66,
       heightM: 3.66,
       startPose: { position: { x: 1.0, y: 1.0 }, headingRad: 0 },
-      objects: [{ id: 'core', kind: 'energy_core', x: 1.5, y: 1.0, radiusM: 0.08, color: 'green' }],
+      objects: [{ id: 'core', kind: 'energy_core', x: 1.5, y: 1.0, radiusM: 0.08, color: 'yellow' }],
     });
 
     const vm = new TickVM(program, world);

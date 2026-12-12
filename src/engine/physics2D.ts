@@ -2,8 +2,9 @@
  * Deterministic 2D Top-Down Robotics Simulator.
  *
  * Implements kinematics (Grip, Omni, Mecanum strafe, Tank Treads traction vs
- * ice/oil drift), wall/obstacle/crate collisions, 2-slot manipulators,
- * and 4 sensors across 18 hardware parts.
+ * ice/oil drift), OBB wall/obstacle/crate collisions, 2-slot manipulators
+ * (including airborne catapult arcs and elevated goal scoring), and 4 sensors
+ * across 18 hardware parts.
  *
  * Pure TypeScript: no React, DOM or Three.js imports.
  */
@@ -17,19 +18,34 @@ import {
   type RobotStats,
   type SensorColor,
 } from './robotCatalog';
+import {
+  getColorSensorSampleLocalM,
+  getDistanceSensorEyeLocalM,
+  getLineFollowerLocalM,
+  getRobotColliderProfile,
+  type LocalColliderBox,
+  type RobotColliderProfile,
+} from './robotGeometry';
 import type { RobotPose2D } from './types';
 
 export const MAX_ULTRASONIC_CM = 400;
-export const MAX_INTAKE_CUBES = 3;
+export const MAX_INTAKE_CUBES = 2;
 
 const BASE_IDLE_DRAW_PER_SEC = 0.4;
 const BASE_DRIVE_DRAW_PER_SEC = 4.0;
 const SLIP_ACCEL_SCALE = 0.15;
 const NORMAL_ACCEL_SCALE = 2.5;
-const BRAKE_ACCEL_SCALE = 4.0;
+const BRAKE_ACCEL_SCALE = 5.5;
+const SOLVER_ITERATIONS = 5;
+const BAY_TRANSFER_SEC = 0.28;
+const CATAPULT_TRANSFER_SEC = 0.42;
 const GHOST_MIN_DIST_M = 0.04;
 const GHOST_MIN_ANGLE_RAD = 0.08;
 const CATAPULT_RELOAD_SEC = 0.6;
+const CATAPULT_FLIGHT_SEC = 0.45;
+const CATAPULT_ARC_HEIGHT_M = 0.42;
+const CATAPULT_BASKET_HEIGHT_M = 0.24;
+const CATAPULT_BASKET_BASE_TOP_M = 0.024;
 const LIFT_STEP_TIME_SEC = 0.25;
 const LIFT_CM_PER_LEVEL = 15;
 
@@ -52,9 +68,46 @@ export interface ColorZone extends RectZone {
 
 export interface Obstacle extends RectZone {
   readonly id: string;
+  readonly rotationRad?: number;
+  readonly kind?: 'wall' | 'low_barrier' | 'pillar';
 }
 
-export type ArenaObjectKind = 'cube' | 'energy_core' | 'heavy_crate';
+export type FloorLinePath =
+  | {
+      readonly id: string;
+      readonly kind: 'straight';
+      readonly x: number;
+      readonly y: number;
+      readonly lengthM: number;
+      readonly widthM: number;
+      readonly rotationRad: number;
+    }
+  | {
+      readonly id: string;
+      readonly kind: 'curve90';
+      readonly x: number;
+      readonly y: number;
+      readonly radiusM: number;
+      readonly widthM: number;
+      readonly rotationRad: number;
+    };
+
+export interface GoalZone extends RectZone {
+  readonly id: string;
+  readonly kind: 'floor_zone' | 'elevated_goal' | 'catapult_basket';
+  readonly radiusM?: number;
+  readonly baseY?: number;
+  readonly levelRequired: 0 | 1 | 2;
+  readonly color?: SensorColor | 'any';
+}
+
+export type ArenaObjectKind =
+  | 'cube'
+  | 'energy_core'
+  | 'heavy_crate'
+  | 'ball'
+  | 'game_cube'
+  | 'metal_cube';
 
 export interface ArenaObject {
   readonly id: string;
@@ -63,8 +116,19 @@ export interface ArenaObject {
   y: number;
   readonly radiusM: number;
   readonly color: Exclude<SensorColor, 'none'>;
+  baseY?: number;
   collected?: boolean;
   held?: boolean;
+  inFlight?: boolean;
+  elevationLevel?: number;
+  scoredGoalId?: string | null;
+  containedBasketId?: string | null;
+}
+
+function objectPhysicalHeight(kind: ArenaObjectKind, radiusM: number): number {
+  if (kind === 'heavy_crate') return 0.19;
+  if (kind === 'metal_cube' || kind === 'game_cube') return radiusM * 1.85;
+  return radiusM * 2;
 }
 
 export interface ArenaConfig {
@@ -74,7 +138,10 @@ export interface ArenaConfig {
   readonly obstacles?: readonly Obstacle[];
   readonly surfaceZones?: readonly SurfaceZone[];
   readonly colorZones?: readonly ColorZone[];
+  readonly linePaths?: readonly FloorLinePath[];
+  readonly goalZones?: readonly GoalZone[];
   readonly objects?: readonly ArenaObject[];
+  readonly infiniteBattery?: boolean;
 }
 
 export interface GhostWaypoint {
@@ -82,6 +149,77 @@ export interface GhostWaypoint {
   readonly y: number;
   readonly headingRad: number;
   readonly timeSec: number;
+}
+
+export interface ProjectileSnapshot {
+  readonly objectId: string;
+  readonly color: Exclude<SensorColor, 'none'>;
+  readonly startX: number;
+  readonly startY: number;
+  readonly startHeightM: number;
+  readonly targetX: number;
+  readonly targetY: number;
+  readonly targetHeightM: number;
+  readonly x: number;
+  readonly y: number;
+  readonly progress: number;
+  readonly arcHeightM: number;
+}
+
+export interface CargoBallSnapshot {
+  readonly objectId: string;
+  readonly color: Exclude<SensorColor, 'none'>;
+  readonly radiusM: number;
+  readonly progress: number;
+  readonly slotIndex: number;
+  readonly mode: 'bay' | 'catapult';
+}
+
+interface ActiveCargoItem {
+  readonly objectId: string;
+  readonly color: Exclude<SensorColor, 'none'>;
+  readonly radiusM: number;
+  progress: number;
+  readonly slotIndex: number;
+  readonly mode: 'bay' | 'catapult';
+}
+
+interface ActiveProjectile {
+  readonly objectId: string;
+  readonly color: Exclude<SensorColor, 'none'>;
+  readonly startX: number;
+  readonly startY: number;
+  readonly startHeightM: number;
+  readonly targetX: number;
+  readonly targetY: number;
+  readonly targetHeightM: number;
+  readonly capturedBasketId: string | null;
+  readonly durationSec: number;
+  elapsedSec: number;
+}
+
+export interface SensorReadingsSnapshot {
+  readonly distanceCm: number;
+  readonly distanceRay: {
+    readonly originX: number;
+    readonly originY: number;
+    readonly originHeightM: number;
+    readonly hitX: number;
+    readonly hitY: number;
+    readonly hitHeightM: number;
+  };
+  readonly color: SensorColor;
+  readonly colorHasObject: boolean;
+  readonly lineOnLine: boolean;
+  readonly lineOffset: number;
+  readonly lineChannels: {
+    readonly left: boolean;
+    readonly center: boolean;
+    readonly right: boolean;
+  };
+  readonly gpsXCm: number;
+  readonly gpsYCm: number;
+  readonly gpsAngleDeg: number;
 }
 
 export interface Telemetry {
@@ -105,9 +243,11 @@ export interface RobotSnapshot {
   readonly heldObjectId: string | null;
   readonly intakeActive: boolean;
   readonly intakeCount: number;
+  readonly cargoItems: readonly CargoBallSnapshot[];
   readonly catapultReady: boolean;
   readonly liftLevel: number;
   readonly liftHeightCm: number;
+  readonly liftVisualCm: number;
   readonly onSlipZone: boolean;
   readonly batteryRemaining: number;
   readonly batteryMax: number;
@@ -122,6 +262,38 @@ function pointInRect(px: number, py: number, rect: RectZone): boolean {
   const halfW = rect.widthM / 2;
   const halfH = rect.heightM / 2;
   return px >= rect.x - halfW && px <= rect.x + halfW && py >= rect.y - halfH && py <= rect.y + halfH;
+}
+
+function worldToLocal(
+  px: number,
+  py: number,
+  cx: number,
+  cy: number,
+  rotationRad: number
+): { x: number; y: number } {
+  const dx = px - cx;
+  const dy = py - cy;
+  if (Math.abs(rotationRad) < 1e-9) return { x: dx, y: dy };
+  const cos = Math.cos(-rotationRad);
+  const sin = Math.sin(-rotationRad);
+  return {
+    x: dx * cos - dy * sin,
+    y: dx * sin + dy * cos,
+  };
+}
+
+function localToWorldVec(
+  vx: number,
+  vy: number,
+  rotationRad: number
+): { x: number; y: number } {
+  if (Math.abs(rotationRad) < 1e-9) return { x: vx, y: vy };
+  const cos = Math.cos(rotationRad);
+  const sin = Math.sin(rotationRad);
+  return {
+    x: vx * cos - vy * sin,
+    y: vx * sin + vy * cos,
+  };
 }
 
 function rayAABB(
@@ -162,6 +334,43 @@ function rayAABB(
   return tMin >= 0 ? tMin : null;
 }
 
+function rayOBB(
+  ox: number,
+  oy: number,
+  dx: number,
+  dy: number,
+  rect: RectZone,
+  rotationRad = 0
+): number | null {
+  if (Math.abs(rotationRad) < 1e-9) {
+    return rayAABB(
+      ox,
+      oy,
+      dx,
+      dy,
+      rect.x - rect.widthM / 2,
+      rect.x + rect.widthM / 2,
+      rect.y - rect.heightM / 2,
+      rect.y + rect.heightM / 2
+    );
+  }
+  const localOrigin = worldToLocal(ox, oy, rect.x, rect.y, rotationRad);
+  const cos = Math.cos(-rotationRad);
+  const sin = Math.sin(-rotationRad);
+  const ldx = dx * cos - dy * sin;
+  const ldy = dx * sin + dy * cos;
+  return rayAABB(
+    localOrigin.x,
+    localOrigin.y,
+    ldx,
+    ldy,
+    -rect.widthM / 2,
+    rect.widthM / 2,
+    -rect.heightM / 2,
+    rect.heightM / 2
+  );
+}
+
 function rayCircle(
   ox: number,
   oy: number,
@@ -185,6 +394,258 @@ function rayCircle(
   return null;
 }
 
+function nearestPointOnLinePath(
+  px: number,
+  py: number,
+  path: FloorLinePath
+): { cx: number; cy: number; dist: number } {
+  const local = worldToLocal(px, py, path.x, path.y, path.rotationRad);
+
+  if (path.kind === 'straight') {
+    const halfLen = path.lengthM / 2;
+    const clampedX = clamp(local.x, -halfLen, halfLen);
+    const dx = local.x - clampedX;
+    const dy = local.y;
+    const worldOffset = localToWorldVec(clampedX, 0, path.rotationRad);
+    return {
+      cx: path.x + worldOffset.x,
+      cy: path.y + worldOffset.y,
+      dist: Math.hypot(dx, dy),
+    };
+  }
+
+  // Quarter-circle arc centered at local (-R/2, -R/2) spanning [0, PI/2]
+  const R = path.radiusM;
+  const arcCx = -R / 2;
+  const arcCy = -R / 2;
+  const dx = local.x - arcCx;
+  const dy = local.y - arcCy;
+
+  let nearestLx: number;
+  let nearestLy: number;
+
+  if (dx >= 0 && dy >= 0) {
+    const r = Math.hypot(dx, dy);
+    if (r < 1e-9) {
+      nearestLx = arcCx + R;
+      nearestLy = arcCy;
+    } else {
+      nearestLx = arcCx + (dx / r) * R;
+      nearestLy = arcCy + (dy / r) * R;
+    }
+  } else if (dx >= dy) {
+    nearestLx = arcCx + R;
+    nearestLy = arcCy;
+  } else {
+    nearestLx = arcCx;
+    nearestLy = arcCy + R;
+  }
+
+  const worldOffset = localToWorldVec(nearestLx, nearestLy, path.rotationRad);
+  return {
+    cx: path.x + worldOffset.x,
+    cy: path.y + worldOffset.y,
+    dist: Math.hypot(local.x - nearestLx, local.y - nearestLy),
+  };
+}
+
+interface WorldOBB {
+  readonly cx: number;
+  readonly cy: number;
+  readonly halfU: number;
+  readonly halfV: number;
+  readonly ux: number;
+  readonly uy: number;
+  readonly vx: number;
+  readonly vy: number;
+}
+
+interface MtvResult {
+  readonly hit: boolean;
+  readonly mtvX: number;
+  readonly mtvY: number;
+  readonly nx: number;
+  readonly ny: number;
+}
+
+const NO_HIT: MtvResult = { hit: false, mtvX: 0, mtvY: 0, nx: 0, ny: 0 };
+
+function localBoxToWorldOBB(
+  rx: number,
+  ry: number,
+  headingRad: number,
+  box: LocalColliderBox
+): WorldOBB {
+  const ux = Math.cos(headingRad);
+  const uy = Math.sin(headingRad);
+  const vx = -uy;
+  const vy = ux;
+  const fwdMid = (box.minFwd + box.maxFwd) * 0.5;
+  const latMid = (box.minLat + box.maxLat) * 0.5;
+  return {
+    cx: rx + ux * fwdMid + vx * latMid,
+    cy: ry + uy * fwdMid + vy * latMid,
+    halfU: Math.max(0.002, (box.maxFwd - box.minFwd) * 0.5),
+    halfV: Math.max(0.002, (box.maxLat - box.minLat) * 0.5),
+    ux,
+    uy,
+    vx,
+    vy,
+  };
+}
+
+function zoneToWorldOBB(rect: RectZone, rotationRad = 0): WorldOBB {
+  const ux = Math.cos(rotationRad);
+  const uy = Math.sin(rotationRad);
+  return {
+    cx: rect.x,
+    cy: rect.y,
+    halfU: rect.widthM * 0.5,
+    halfV: rect.heightM * 0.5,
+    ux,
+    uy,
+    vx: -uy,
+    vy: ux,
+  };
+}
+
+function isBoxPiece(kind: ArenaObjectKind): boolean {
+  return kind === 'game_cube' || kind === 'metal_cube' || kind === 'heavy_crate';
+}
+
+function objectHalfExtentM(obj: ArenaObject): number {
+  return isBoxPiece(obj.kind) ? obj.radiusM * 0.925 : obj.radiusM;
+}
+
+function objectAsWorldOBB(obj: ArenaObject): WorldOBB {
+  const half = objectHalfExtentM(obj);
+  return {
+    cx: obj.x,
+    cy: obj.y,
+    halfU: half,
+    halfV: half,
+    ux: 1,
+    uy: 0,
+    vx: 0,
+    vy: 1,
+  };
+}
+
+/**
+ * 2D Separating Axis Theorem: returns the shortest translation vector moving `a` out of `b`.
+ */
+function resolveOBBOBB(a: WorldOBB, b: WorldOBB): MtvResult {
+  const dx = a.cx - b.cx;
+  const dy = a.cy - b.cy;
+
+  let minOverlap = Infinity;
+  let bestNx = 1;
+  let bestNy = 0;
+
+  const axes: readonly [number, number][] = [
+    [a.ux, a.uy],
+    [a.vx, a.vy],
+    [b.ux, b.uy],
+    [b.vx, b.vy],
+  ];
+
+  for (let i = 0; i < 4; i++) {
+    const ax = axes[i][0];
+    const ay = axes[i][1];
+    const centerDist = dx * ax + dy * ay;
+    const projA =
+      a.halfU * Math.abs(a.ux * ax + a.uy * ay) +
+      a.halfV * Math.abs(a.vx * ax + a.vy * ay);
+    const projB =
+      b.halfU * Math.abs(b.ux * ax + b.uy * ay) +
+      b.halfV * Math.abs(b.vx * ax + b.vy * ay);
+    const overlap = projA + projB - Math.abs(centerDist);
+    if (overlap <= 1e-9) {
+      return NO_HIT;
+    }
+    if (overlap < minOverlap) {
+      minOverlap = overlap;
+      const sign = centerDist < 0 ? -1 : 1;
+      bestNx = ax * sign;
+      bestNy = ay * sign;
+    }
+  }
+
+  return {
+    hit: true,
+    mtvX: bestNx * minOverlap,
+    mtvY: bestNy * minOverlap,
+    nx: bestNx,
+    ny: bestNy,
+  };
+}
+
+/**
+ * Resolves a circle against an oriented box, returning the shortest vector moving circle out of `obb`.
+ */
+function resolveCircleWorldOBB(
+  cx: number,
+  cy: number,
+  radius: number,
+  obb: WorldOBB
+): MtvResult {
+  const dx = cx - obb.cx;
+  const dy = cy - obb.cy;
+  const u = dx * obb.ux + dy * obb.uy;
+  const v = dx * obb.vx + dy * obb.vy;
+  const cu = clamp(u, -obb.halfU, obb.halfU);
+  const cv = clamp(v, -obb.halfV, obb.halfV);
+  const du = u - cu;
+  const dv = v - cv;
+  const distSq = du * du + dv * dv;
+
+  if (distSq >= radius * radius - 1e-12) {
+    return NO_HIT;
+  }
+
+  if (distSq > 1e-12) {
+    const dist = Math.sqrt(distSq);
+    const nu = du / dist;
+    const nv = dv / dist;
+    const push = radius - dist;
+    const nx = nu * obb.ux + nv * obb.vx;
+    const ny = nu * obb.uy + nv * obb.vy;
+    return { hit: true, mtvX: nx * push, mtvY: ny * push, nx, ny };
+  }
+
+  const penU = obb.halfU - Math.abs(u);
+  const penV = obb.halfV - Math.abs(v);
+  let nu = 0;
+  let nv = 0;
+  let push = 0;
+  if (penU < penV) {
+    nu = u >= 0 ? 1 : -1;
+    push = penU + radius;
+  } else {
+    nv = v >= 0 ? 1 : -1;
+    push = penV + radius;
+  }
+  const nx = nu * obb.ux + nv * obb.vx;
+  const ny = nu * obb.uy + nv * obb.vy;
+  return { hit: true, mtvX: nx * push, mtvY: ny * push, nx, ny };
+}
+
+function obbBounds(obb: WorldOBB): {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+} {
+  const ex = obb.halfU * Math.abs(obb.ux) + obb.halfV * Math.abs(obb.vx);
+  const ey = obb.halfU * Math.abs(obb.uy) + obb.halfV * Math.abs(obb.vy);
+  return {
+    minX: obb.cx - ex,
+    maxX: obb.cx + ex,
+    minY: obb.cy - ey,
+    maxY: obb.cy + ey,
+  };
+}
+
 export class Physics2DWorld implements VmHost {
   readonly stats: RobotStats;
   private readonly robotRadius: number;
@@ -205,10 +666,12 @@ export class Physics2DWorld implements VmHost {
   private heldObjectId: string | null = null;
   private intakeActive = false;
   private collectedCubeIds: string[] = [];
+  private cargoQueue: ActiveCargoItem[] = [];
   private catapultCooldownSec = 0;
   private liftLevel = 0;
   private liftTargetLevel = 0;
   private liftRemainingSec = 0;
+  private liftVisualCm = 0;
 
   private batteryRemaining = 0;
   private elapsedTime = 0;
@@ -217,10 +680,13 @@ export class Physics2DWorld implements VmHost {
   private missionActive = true;
 
   private objects: ArenaObject[] = [];
+  private projectiles: ActiveProjectile[] = [];
   private activeContacts = new Set<string>();
   private ghostTrail: GhostWaypoint[] = [];
   private pressedKeys = new Set<string>();
   private justPressedKeys = new Set<string>();
+  private manualDriveMode = false;
+  private printHandler: ((text: string) => void) | null = null;
 
   constructor(
     readonly config: RobotConfig,
@@ -241,6 +707,7 @@ export class Physics2DWorld implements VmHost {
     this.driveCmd = 0;
     this.strafeCmd = 0;
     this.turnRemainingRad = 0;
+    this.manualDriveMode = false;
 
     this.clawClosed = false;
     this.magnetActive = false;
@@ -248,10 +715,12 @@ export class Physics2DWorld implements VmHost {
     this.heldObjectId = null;
     this.intakeActive = false;
     this.collectedCubeIds = [];
+    this.cargoQueue = [];
     this.catapultCooldownSec = 0;
     this.liftLevel = 0;
     this.liftTargetLevel = 0;
     this.liftRemainingSec = 0;
+    this.liftVisualCm = 0;
 
     this.batteryRemaining = this.stats.batteryMax;
     this.elapsedTime = 0;
@@ -260,9 +729,53 @@ export class Physics2DWorld implements VmHost {
     this.activeContacts.clear();
     this.pressedKeys.clear();
     this.justPressedKeys.clear();
+    this.projectiles = [];
 
-    this.objects = (this.arena.objects ?? []).map((obj) => ({ ...obj, collected: false, held: false }));
+    this.objects = (this.arena.objects ?? []).map((obj) => ({
+      ...obj,
+      baseY: obj.baseY ?? 0,
+      collected: false,
+      held: false,
+      inFlight: false,
+      elevationLevel: obj.elevationLevel ?? 0,
+      scoredGoalId: obj.scoredGoalId ?? null,
+      containedBasketId: obj.containedBasketId ?? null,
+    }));
     this.ghostTrail = [{ x: this.x, y: this.y, headingRad: this.headingRad, timeSec: 0 }];
+  }
+
+  setPrintHandler(handler: ((text: string) => void) | null): void {
+    this.printHandler = handler;
+  }
+
+  onPrint(text: string): void {
+    this.printHandler?.(text);
+  }
+
+  stopDrive(): void {
+    this.driveCmd = 0;
+    this.strafeCmd = 0;
+    this.turnRemainingRad = 0;
+    this.manualDriveMode = false;
+    this.vx = 0;
+    this.vy = 0;
+  }
+
+  setManualDrive(
+    drivePct: number,
+    turnDir: -1 | 0 | 1,
+    strafePct = 0,
+    dtSec = 1 / 30
+  ): void {
+    this.manualDriveMode = true;
+    this.driveCmd = clamp(drivePct, -100, 100) / 100;
+    this.strafeCmd = this.stats.holonomic ? clamp(strafePct, -100, 100) / 100 : 0;
+    if (turnDir !== 0) {
+      this.turnRemainingRad =
+        turnDir * ((this.stats.turnRateDps * Math.PI) / 180) * dtSec * 1.4;
+    } else {
+      this.turnRemainingRad = 0;
+    }
   }
 
   setKeyState(key: string, pressed: boolean): void {
@@ -290,6 +803,16 @@ export class Physics2DWorld implements VmHost {
     return Math.abs(this.turnRemainingRad) <= 1e-6 && this.liftRemainingSec <= 1e-6;
   }
 
+  hasActiveSettleWork(): boolean {
+    return (
+      this.projectiles.length > 0 ||
+      this.catapultCooldownSec > 0 ||
+      this.cargoQueue.some((c) => c.progress < 1) ||
+      Math.hypot(this.vx, this.vy) > 0.015 ||
+      !this.isActionComplete()
+    );
+  }
+
   callApi(api: RobotApi, args: RuntimeValue[]): ActionResult {
     if (!api.startsWith('mission.') && !api.startsWith('key.') && !this.unlockedSet.has(api)) {
       throw new EngineError('errors.runtime.missingHardware', 1, 1, { api });
@@ -310,6 +833,7 @@ export class Physics2DWorld implements VmHost {
       }
       case 'wheels.turn': {
         const deg = Number(args[0] ?? 0);
+        this.manualDriveMode = false;
         this.turnRemainingRad += (deg * Math.PI) / 180;
         return { value: null, pending: Math.abs(this.turnRemainingRad) > 1e-6 };
       }
@@ -320,13 +844,16 @@ export class Physics2DWorld implements VmHost {
         this.intakeActive = false;
         return { value: null };
       case 'intake.reverse':
+        if (this.config.topTool === 'catapult_launcher') {
+          return { value: null };
+        }
         this.intakeActive = false;
         this.ejectCollectedItems('front');
         return { value: null };
       case 'intake.count':
         return { value: this.collectedCubeIds.length };
       case 'claw.grab':
-        return { value: this.grabEnergyCore() };
+        return { value: this.grabWithClaw() };
       case 'claw.release':
         this.releaseHeldObject();
         return { value: null };
@@ -360,15 +887,16 @@ export class Physics2DWorld implements VmHost {
         this.liftTargetLevel = lvl;
         if (delta === 0) {
           this.liftRemainingSec = 0;
+          this.liftVisualCm = this.liftLevel * LIFT_CM_PER_LEVEL;
           return { value: null };
         }
         this.liftRemainingSec = delta * LIFT_STEP_TIME_SEC;
         return { value: null, pending: true };
       }
       case 'lift.height':
-        return { value: this.liftLevel * LIFT_CM_PER_LEVEL };
+        return { value: Math.round(this.liftVisualCm) };
       case 'sensor.distance':
-        return { value: this.raycastDistanceCm() };
+        return { value: this.raycastDistance().distanceCm };
       case 'color.read':
         return { value: this.sampleColorSensor() };
       case 'color.has_object':
@@ -409,8 +937,27 @@ export class Physics2DWorld implements VmHost {
     }
     if (hasBattery && this.liftRemainingSec > 0) {
       this.liftRemainingSec = Math.max(0, this.liftRemainingSec - dtSec);
+      const targetCm = this.liftTargetLevel * LIFT_CM_PER_LEVEL;
+      const cmStep = (LIFT_CM_PER_LEVEL / LIFT_STEP_TIME_SEC) * dtSec;
+      if (Math.abs(targetCm - this.liftVisualCm) <= cmStep) {
+        this.liftVisualCm = targetCm;
+      } else {
+        this.liftVisualCm += Math.sign(targetCm - this.liftVisualCm) * cmStep;
+      }
+      // Update physical clearance tier progressively while lift carriage travels
+      this.liftLevel = clamp(Math.floor((this.liftVisualCm + 3) / LIFT_CM_PER_LEVEL), 0, 2);
       if (this.liftRemainingSec === 0) {
         this.liftLevel = this.liftTargetLevel;
+        this.liftVisualCm = this.liftLevel * LIFT_CM_PER_LEVEL;
+      }
+    }
+
+    // 0. Advance airborne catapult projectiles & in-robot cargo animations
+    this.stepProjectiles(dtSec);
+    for (const item of this.cargoQueue) {
+      if (item.progress < 1) {
+        const duration = item.mode === 'catapult' ? CATAPULT_TRANSFER_SEC : BAY_TRANSFER_SEC;
+        item.progress = Math.min(1, item.progress + dtSec / duration);
       }
     }
 
@@ -426,24 +973,39 @@ export class Physics2DWorld implements VmHost {
       if (Math.abs(this.turnRemainingRad) <= 1e-6) this.turnRemainingRad = 0;
     }
 
-    // 2. Velocity integration (normal grip vs ice/oil drift)
+    // 2. Velocity integration (per-drivetrain feel + grip vs slip-zone drift)
     const fx = Math.cos(this.headingRad);
     const fy = Math.sin(this.headingRad);
     const rx = Math.sin(this.headingRad);
     const ry = -Math.cos(this.headingRad);
 
-    const effDrive = hasBattery ? this.driveCmd : 0;
-    const effStrafe = hasBattery && this.stats.holonomic ? this.strafeCmd : 0;
+    // Pivot cleanly in place while executing a blocking wheels.turn() command
+    const pauseLinearForTurn = turnActive && !this.manualDriveMode;
+    const effDrive = hasBattery && !pauseLinearForTurn ? this.driveCmd : 0;
+    const effStrafe = hasBattery && !pauseLinearForTurn && this.stats.holonomic ? this.strafeCmd : 0;
     const targetVx = (fx * effDrive + rx * effStrafe) * this.stats.maxSpeed;
     const targetVy = (fy * effDrive + ry * effStrafe) * this.stats.maxSpeed;
+
+    const drivetrainFeel =
+      this.config.drivetrain === 'grip'
+        ? { accelMul: 1.12, brakeMul: 1.25 }
+        : this.config.drivetrain === 'omni'
+          ? { accelMul: 1.04, brakeMul: 0.72 }
+          : this.config.drivetrain === 'mecanum'
+            ? { accelMul: 0.94, brakeMul: 0.8 }
+            : { accelMul: 0.78, brakeMul: 1.45 };
+
+    const isBrakingOrReversing =
+      (effDrive === 0 && effStrafe === 0) ||
+      this.vx * targetVx + this.vy * targetVy < -1e-4;
 
     let accelScale: number;
     if (slipZone && this.stats.traction < 1) {
       accelScale = this.stats.traction * SLIP_ACCEL_SCALE;
-    } else if (effDrive === 0 && effStrafe === 0) {
-      accelScale = BRAKE_ACCEL_SCALE;
+    } else if (isBrakingOrReversing) {
+      accelScale = BRAKE_ACCEL_SCALE * drivetrainFeel.brakeMul;
     } else {
-      accelScale = NORMAL_ACCEL_SCALE;
+      accelScale = NORMAL_ACCEL_SCALE * drivetrainFeel.accelMul;
     }
     const maxDv = this.stats.acceleration * accelScale * dtSec;
     const dvx = targetVx - this.vx;
@@ -460,12 +1022,22 @@ export class Physics2DWorld implements VmHost {
     this.x += this.vx * dtSec;
     this.y += this.vy * dtSec;
 
-    // 3. Collision resolution (walls, static obstacles, dynamic objects)
+    // 3. Multi-pass zero-clipping compound OBB & object collision solver
     const contactsNow = new Set<string>();
-    this.resolveWallCollisions(contactsNow);
-    this.resolveObstacleCollisions(contactsNow);
-    this.resolveObjectCollisions(contactsNow);
-    this.resolveWallCollisions(contactsNow);
+    const profile = this.getColliderProfile();
+    for (let iter = 0; iter < SOLVER_ITERATIONS; iter++) {
+      this.updateHeldObject();
+      this.resolveRobotWallCollisions(contactsNow, profile);
+      this.resolveRobotObstaclesAndGoals(contactsNow, profile);
+      this.resolveRobotObjectCollisions(contactsNow, profile);
+      this.resolveObjectsEnvironmentAndPairs();
+      this.resolveRobotWallCollisions(contactsNow, profile);
+    }
+    this.resolveObjectsEnvironmentAndPairs();
+    this.pushRobotOutOfObjects(profile);
+    this.resolveRobotWallCollisions(contactsNow, profile);
+    this.updateHeldObject();
+    this.settleStackedObjects();
 
     for (const contact of contactsNow) {
       if (!this.activeContacts.has(contact)) {
@@ -480,8 +1052,8 @@ export class Physics2DWorld implements VmHost {
       this.sweepCubes();
     }
 
-    // 5. Battery drain
-    if (hasBattery) {
+    // 5. Battery drain (skipped when infiniteBattery is enabled for Sandbox)
+    if (hasBattery && !this.arena.infiniteBattery) {
       const motorLoad = Math.min(1.5, Math.abs(effDrive) + Math.abs(effStrafe) + (turnActive ? 0.5 : 0));
       const toolLoad =
         this.intakeActive || this.clawClosed || this.magnetActive
@@ -543,9 +1115,11 @@ export class Physics2DWorld implements VmHost {
       heldObjectId: this.heldObjectId,
       intakeActive: this.intakeActive,
       intakeCount: this.collectedCubeIds.length,
+      cargoItems: this.cargoQueue.map((c) => ({ ...c })),
       catapultReady: this.catapultCooldownSec <= 0,
       liftLevel: this.liftLevel,
-      liftHeightCm: this.liftLevel * LIFT_CM_PER_LEVEL,
+      liftHeightCm: Math.round(this.liftVisualCm),
+      liftVisualCm: this.liftVisualCm,
       onSlipZone: this.isOnSlipZone(),
       batteryRemaining: this.batteryRemaining,
       batteryMax: this.stats.batteryMax,
@@ -557,164 +1131,766 @@ export class Physics2DWorld implements VmHost {
     return this.objects;
   }
 
+  getProjectiles(): readonly ProjectileSnapshot[] {
+    return this.projectiles.map((p) => {
+      const progress = clamp(p.elapsedSec / p.durationSec, 0, 1);
+      const x = p.startX + (p.targetX - p.startX) * progress;
+      const y = p.startY + (p.targetY - p.startY) * progress;
+      const arcHeightM = 4 * progress * (1 - progress) * CATAPULT_ARC_HEIGHT_M;
+      return {
+        objectId: p.objectId,
+        color: p.color,
+        startX: p.startX,
+        startY: p.startY,
+        startHeightM: p.startHeightM,
+        targetX: p.targetX,
+        targetY: p.targetY,
+        targetHeightM: p.targetHeightM,
+        x,
+        y,
+        progress,
+        arcHeightM,
+      };
+    });
+  }
+
+  getSensorReadings(): SensorReadingsSnapshot {
+    const dx = Math.cos(this.headingRad);
+    const dy = Math.sin(this.headingRad);
+    const { ox, oy, originHeightM } = this.getDistanceRayOriginWorld();
+    const { distanceCm, hitHeightM } = this.raycastDistance();
+    const distM = distanceCm / 100;
+    const lineChannels = this.sampleLineChannels();
+    const deg = ((this.headingRad * 180) / Math.PI) % 360;
+
+    return {
+      distanceCm,
+      distanceRay: {
+        originX: ox,
+        originY: oy,
+        originHeightM,
+        hitX: ox + dx * distM,
+        hitY: oy + dy * distM,
+        hitHeightM,
+      },
+      color: this.sampleColorSensor(),
+      colorHasObject: this.hasNearbyColorObject(),
+      lineOnLine: lineChannels.left || lineChannels.center || lineChannels.right || this.isOnLegacyBlackZone(),
+      lineOffset: this.sampleLineOffset(),
+      lineChannels,
+      gpsXCm: Math.round(this.x * 1000) / 10,
+      gpsYCm: Math.round(this.y * 1000) / 10,
+      gpsAngleDeg: deg < 0 ? deg + 360 : deg,
+    };
+  }
+
+  getGoalScores(): Record<string, number> {
+    const scores: Record<string, number> = {};
+    for (const goal of this.arena.goalZones ?? []) {
+      scores[goal.id] = 0;
+    }
+    for (const obj of this.objects) {
+      if (obj.collected || obj.held || obj.inFlight) continue;
+      for (const goal of this.arena.goalZones ?? []) {
+        if (goal.color && goal.color !== 'any' && obj.color !== goal.color) continue;
+        if (goal.kind === 'elevated_goal') {
+          if (obj.scoredGoalId === goal.id && (obj.elevationLevel ?? 0) >= goal.levelRequired) {
+            scores[goal.id] += 1;
+          }
+        } else if (goal.kind === 'catapult_basket') {
+          const r = goal.radiusM ?? Math.min(goal.widthM, goal.heightM) / 2;
+          if (
+            obj.scoredGoalId === goal.id ||
+            obj.containedBasketId === goal.id ||
+            Math.hypot(obj.x - goal.x, obj.y - goal.y) <= r
+          ) {
+            scores[goal.id] += 1;
+          }
+        } else if (pointInRect(obj.x, obj.y, goal)) {
+          scores[goal.id] += 1;
+        }
+      }
+    }
+    return scores;
+  }
+
   // ── internal helpers ────────────────────────────────────────
+
+  private stepProjectiles(dtSec: number): void {
+    if (this.projectiles.length === 0) return;
+    const remaining: ActiveProjectile[] = [];
+    let settlePairs = false;
+    for (const proj of this.projectiles) {
+      proj.elapsedSec += dtSec;
+      const obj = this.objects.find((o) => o.id === proj.objectId);
+      if (proj.elapsedSec >= proj.durationSec) {
+        if (obj) {
+          obj.inFlight = false;
+          obj.x = clamp(proj.targetX, obj.radiusM, this.arena.widthM - obj.radiusM);
+          obj.y = clamp(proj.targetY, obj.radiusM, this.arena.heightM - obj.radiusM);
+          if (proj.capturedBasketId) {
+            const basket = (this.arena.goalZones ?? []).find((g) => g.id === proj.capturedBasketId);
+            obj.containedBasketId = proj.capturedBasketId;
+            obj.baseY = proj.targetHeightM;
+            obj.elevationLevel = basket?.levelRequired ?? 0;
+            const colorMatch =
+              !basket || !basket.color || basket.color === 'any' || basket.color === obj.color;
+            obj.scoredGoalId = colorMatch ? proj.capturedBasketId : null;
+            this.resolveObjectStatic(obj);
+            settlePairs = true;
+          } else {
+            obj.containedBasketId = null;
+            obj.baseY = 0;
+            obj.scoredGoalId = this.findLandingGoalId(obj.x, obj.y, obj.color);
+            if (obj.scoredGoalId) {
+              const goal = (this.arena.goalZones ?? []).find((g) => g.id === obj.scoredGoalId);
+              if (goal) {
+                obj.elevationLevel = goal.levelRequired;
+              }
+            } else {
+              this.resolveObjectStatic(obj);
+              settlePairs = true;
+            }
+          }
+        }
+      } else {
+        if (obj) {
+          const progress = clamp(proj.elapsedSec / proj.durationSec, 0, 1);
+          obj.x = proj.startX + (proj.targetX - proj.startX) * progress;
+          obj.y = proj.startY + (proj.targetY - proj.startY) * progress;
+        }
+        remaining.push(proj);
+      }
+    }
+    this.projectiles = remaining;
+    if (settlePairs) {
+      this.resolveObjectsEnvironmentAndPairs();
+    }
+  }
+
+  private findLandingGoalId(
+    px: number,
+    py: number,
+    color: Exclude<SensorColor, 'none'>
+  ): string | null {
+    for (const goal of this.arena.goalZones ?? []) {
+      if (goal.color && goal.color !== 'any' && goal.color !== color) continue;
+      if (goal.kind === 'catapult_basket') {
+        const r = goal.radiusM ?? Math.min(goal.widthM, goal.heightM) / 2;
+        if (Math.hypot(px - goal.x, py - goal.y) <= r) return goal.id;
+      } else if (goal.kind === 'floor_zone' && pointInRect(px, py, goal)) {
+        return goal.id;
+      }
+    }
+    return null;
+  }
 
   private isOnSlipZone(): boolean {
     return (this.arena.surfaceZones ?? []).some((zone) => pointInRect(this.x, this.y, zone));
   }
 
-  private resolveWallCollisions(contacts: Set<string>): void {
-    const r = this.robotRadius;
-    if (this.x < r) {
-      this.x = r;
+  private getColliderProfile(): RobotColliderProfile {
+    return getRobotColliderProfile(this.config, {
+      clawClosed: this.clawClosed,
+      holding: this.heldObjectId !== null,
+      liftLevel: this.liftLevel,
+    });
+  }
+
+  private getHeldForwardOffsetM(profile: RobotColliderProfile, radiusM: number): number {
+    if (this.config.frontTool === 'servo_claw' && profile.clawPocket) {
+      return profile.clawPocket.gripFwdM;
+    }
+    if (this.config.frontTool === 'magnetic_picker' && profile.magnetDisc) {
+      return profile.magnetDisc.discFwdM;
+    }
+    return profile.maxFwdM + radiusM + 0.02;
+  }
+
+  private getRobotWorldOBBs(
+    profile: RobotColliderProfile,
+    options?: {
+      readonly excludeRole?: LocalColliderBox['role'];
+    }
+  ): WorldOBB[] {
+    const out: WorldOBB[] = [];
+    for (const box of profile.colliders) {
+      if (options?.excludeRole && box.role === options.excludeRole) continue;
+      out.push(localBoxToWorldOBB(this.x, this.y, this.headingRad, box));
+    }
+    return out;
+  }
+
+  private resolveObjectAgainstObjOrBox(
+    obj: ArenaObject,
+    obb: WorldOBB
+  ): MtvResult {
+    if (isBoxPiece(obj.kind)) {
+      return resolveOBBOBB(objectAsWorldOBB(obj), obb);
+    }
+    return resolveCircleWorldOBB(obj.x, obj.y, obj.radiusM, obb);
+  }
+
+  private resolveObjectStatic(obj: ArenaObject): void {
+    const ext = objectHalfExtentM(obj);
+    obj.x = clamp(obj.x, ext, this.arena.widthM - ext);
+    obj.y = clamp(obj.y, ext, this.arena.heightM - ext);
+
+    if (obj.containedBasketId) {
+      const basket = (this.arena.goalZones ?? []).find((g) => g.id === obj.containedBasketId);
+      if (basket) {
+        const basketR = basket.radiusM ?? Math.min(basket.widthM, basket.heightM) / 2;
+        const innerR = Math.max(0.03, basketR * 0.78 - obj.radiusM);
+        const dx = obj.x - basket.x;
+        const dy = obj.y - basket.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > innerR && dist > 1e-9) {
+          obj.x = basket.x + (dx / dist) * innerR;
+          obj.y = basket.y + (dy / dist) * innerR;
+        }
+      }
+      return;
+    }
+
+    for (const obs of this.arena.obstacles ?? []) {
+      const obsOBB = zoneToWorldOBB(obs, obs.rotationRad ?? 0);
+      const res = this.resolveObjectAgainstObjOrBox(obj, obsOBB);
+      if (res.hit) {
+        obj.x += res.mtvX;
+        obj.y += res.mtvY;
+      }
+    }
+
+    for (const goal of this.arena.goalZones ?? []) {
+      if (goal.kind === 'elevated_goal') {
+        const goalOBB = zoneToWorldOBB(goal, 0);
+        const res = this.resolveObjectAgainstObjOrBox(obj, goalOBB);
+        if (res.hit) {
+          obj.x += res.mtvX;
+          obj.y += res.mtvY;
+        }
+      } else if (goal.kind === 'catapult_basket') {
+        const basketR = goal.radiusM ?? Math.min(goal.widthM, goal.heightM) / 2;
+        if (isBoxPiece(obj.kind)) {
+          const res = resolveCircleWorldOBB(goal.x, goal.y, basketR, objectAsWorldOBB(obj));
+          if (res.hit) {
+            obj.x -= res.mtvX;
+            obj.y -= res.mtvY;
+          }
+        } else {
+          const dx = obj.x - goal.x;
+          const dy = obj.y - goal.y;
+          const dist = Math.hypot(dx, dy);
+          const minDist = basketR + obj.radiusM;
+          if (dist < minDist) {
+            const nx = dist > 1e-9 ? dx / dist : 1;
+            const ny = dist > 1e-9 ? dy / dist : 0;
+            obj.x = goal.x + nx * minDist;
+            obj.y = goal.y + ny * minDist;
+          }
+        }
+      }
+    }
+
+    obj.x = clamp(obj.x, ext, this.arena.widthM - ext);
+    obj.y = clamp(obj.y, ext, this.arena.heightM - ext);
+  }
+
+  private resolveRobotWallCollisions(
+    contacts: Set<string>,
+    profile: RobotColliderProfile
+  ): void {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+
+    for (const obb of this.getRobotWorldOBBs(profile)) {
+      const b = obbBounds(obb);
+      if (b.minX < minX) minX = b.minX;
+      if (b.maxX > maxX) maxX = b.maxX;
+      if (b.minY < minY) minY = b.minY;
+      if (b.maxY > maxY) maxY = b.maxY;
+    }
+
+    if (this.heldObjectId && this.liftLevel === 0) {
+      const held = this.objects.find((o) => o.id === this.heldObjectId);
+      if (held) {
+        const fwd = this.getHeldForwardOffsetM(profile, held.radiusM);
+        const hx = this.x + Math.cos(this.headingRad) * fwd;
+        const hy = this.y + Math.sin(this.headingRad) * fwd;
+        const ext = objectHalfExtentM(held);
+        minX = Math.min(minX, hx - ext);
+        maxX = Math.max(maxX, hx + ext);
+        minY = Math.min(minY, hy - ext);
+        maxY = Math.max(maxY, hy + ext);
+      }
+    }
+
+    if (minX < 0) {
+      this.x -= minX;
       if (this.vx < 0) this.vx = 0;
       contacts.add('wall:left');
-    } else if (this.x > this.arena.widthM - r) {
-      this.x = this.arena.widthM - r;
+    } else if (maxX > this.arena.widthM) {
+      this.x -= maxX - this.arena.widthM;
       if (this.vx > 0) this.vx = 0;
       contacts.add('wall:right');
     }
 
-    if (this.y < r) {
-      this.y = r;
+    if (minY < 0) {
+      this.y -= minY;
       if (this.vy < 0) this.vy = 0;
       contacts.add('wall:bottom');
-    } else if (this.y > this.arena.heightM - r) {
-      this.y = this.arena.heightM - r;
+    } else if (maxY > this.arena.heightM) {
+      this.y -= maxY - this.arena.heightM;
       if (this.vy > 0) this.vy = 0;
       contacts.add('wall:top');
     }
   }
 
-  private resolveObstacleCollisions(contacts: Set<string>): void {
+  private resolveRobotObstaclesAndGoals(
+    contacts: Set<string>,
+    profile: RobotColliderProfile
+  ): void {
+    const obbs = this.getRobotWorldOBBs(profile);
+
     for (const obs of this.arena.obstacles ?? []) {
-      const res = this.resolveCircleAABB(this.x, this.y, this.robotRadius, obs);
-      if (res.hit) {
-        this.x = res.x;
-        this.y = res.y;
-        const vn = this.vx * res.nx + this.vy * res.ny;
-        if (vn < 0) {
-          this.vx -= vn * res.nx;
-          this.vy -= vn * res.ny;
+      const obsOBB = zoneToWorldOBB(obs, obs.rotationRad ?? 0);
+      for (const box of profile.colliders) {
+        const rOBB = localBoxToWorldOBB(this.x, this.y, this.headingRad, box);
+        const res = resolveOBBOBB(rOBB, obsOBB);
+        if (res.hit) {
+          this.x += res.mtvX;
+          this.y += res.mtvY;
+          const vn = this.vx * res.nx + this.vy * res.ny;
+          if (vn < 0) {
+            this.vx -= vn * res.nx;
+            this.vy -= vn * res.ny;
+          }
+          contacts.add(`obstacle:${obs.id}`);
         }
-        contacts.add(`obstacle:${obs.id}`);
       }
     }
-  }
 
-  private resolveCircleAABB(
-    cx: number,
-    cy: number,
-    radius: number,
-    rect: RectZone
-  ): { hit: boolean; x: number; y: number; nx: number; ny: number } {
-    const minX = rect.x - rect.widthM / 2;
-    const maxX = rect.x + rect.widthM / 2;
-    const minY = rect.y - rect.heightM / 2;
-    const maxY = rect.y + rect.heightM / 2;
-    const closestX = clamp(cx, minX, maxX);
-    const closestY = clamp(cy, minY, maxY);
-    const dx = cx - closestX;
-    const dy = cy - closestY;
-    const distSq = dx * dx + dy * dy;
-
-    if (distSq >= radius * radius) {
-      return { hit: false, x: cx, y: cy, nx: 0, ny: 0 };
+    for (const goal of this.arena.goalZones ?? []) {
+      if (goal.kind === 'elevated_goal') {
+        const goalOBB = zoneToWorldOBB(goal, 0);
+        for (const box of profile.colliders) {
+          if (box.role === 'tool_lifted' && this.liftLevel > 0) continue;
+          const rOBB = localBoxToWorldOBB(this.x, this.y, this.headingRad, box);
+          const res = resolveOBBOBB(rOBB, goalOBB);
+          if (res.hit) {
+            this.x += res.mtvX;
+            this.y += res.mtvY;
+            const vn = this.vx * res.nx + this.vy * res.ny;
+            if (vn < 0) {
+              this.vx -= vn * res.nx;
+              this.vy -= vn * res.ny;
+            }
+            contacts.add(`goal:${goal.id}`);
+          }
+        }
+      } else if (goal.kind === 'catapult_basket') {
+        const r = goal.radiusM ?? Math.min(goal.widthM, goal.heightM) / 2;
+        for (const box of profile.colliders) {
+          const rOBB = localBoxToWorldOBB(this.x, this.y, this.headingRad, box);
+          const res = resolveCircleWorldOBB(goal.x, goal.y, r, rOBB);
+          if (res.hit) {
+            this.x -= res.mtvX;
+            this.y -= res.mtvY;
+            const vn = this.vx * -res.nx + this.vy * -res.ny;
+            if (vn < 0) {
+              this.vx -= vn * -res.nx;
+              this.vy -= vn * -res.ny;
+            }
+            contacts.add(`goal:${goal.id}`);
+          }
+        }
+      }
     }
 
-    if (distSq > 1e-12) {
-      const dist = Math.sqrt(distSq);
-      const nx = dx / dist;
-      const ny = dy / dist;
-      const push = radius - dist;
-      return { hit: true, x: cx + nx * push, y: cy + ny * push, nx, ny };
+    // Keep low-held objects from clipping into static obstacles or goal stands
+    if (this.heldObjectId && this.liftLevel === 0) {
+      const held = this.objects.find((o) => o.id === this.heldObjectId);
+      if (held) {
+        const fwd = this.getHeldForwardOffsetM(profile, held.radiusM);
+        const fx = Math.cos(this.headingRad);
+        const fy = Math.sin(this.headingRad);
+        held.x = this.x + fx * fwd;
+        held.y = this.y + fy * fwd;
+        const origX = held.x;
+        const origY = held.y;
+        this.resolveObjectStatic(held);
+        const corrX = held.x - origX;
+        const corrY = held.y - origY;
+        if (Math.abs(corrX) > 1e-6 || Math.abs(corrY) > 1e-6) {
+          this.x += corrX;
+          this.y += corrY;
+          const norm = Math.hypot(corrX, corrY);
+          const nx = corrX / norm;
+          const ny = corrY / norm;
+          const vn = this.vx * nx + this.vy * ny;
+          if (vn < 0) {
+            this.vx -= vn * nx;
+            this.vy -= vn * ny;
+          }
+        }
+      }
     }
 
-    const leftPen = cx - minX;
-    const rightPen = maxX - cx;
-    const bottomPen = cy - minY;
-    const topPen = maxY - cy;
-    const minPen = Math.min(leftPen, rightPen, bottomPen, topPen);
-    if (minPen === leftPen) return { hit: true, x: minX - radius, y: cy, nx: -1, ny: 0 };
-    if (minPen === rightPen) return { hit: true, x: maxX + radius, y: cy, nx: 1, ny: 0 };
-    if (minPen === bottomPen) return { hit: true, x: cx, y: minY - radius, nx: 0, ny: -1 };
-    return { hit: true, x: cx, y: maxY + radius, nx: 0, ny: 1 };
+    void obbs;
   }
 
-  private resolveObjectCollisions(contacts: Set<string>): void {
+  private resolveRobotObjectCollisions(
+    contacts: Set<string>,
+    profile: RobotColliderProfile
+  ): void {
     const canPushHeavy = this.stats.pushPower >= HEAVY_CRATE_PUSH_POWER;
+    const capacity = this.stats.cargoCapacity;
+    const cargoFull = this.collectedCubeIds.length >= capacity;
 
     for (const obj of this.objects) {
-      if (obj.collected || obj.held) continue;
-      const dx = obj.x - this.x;
-      const dy = obj.y - this.y;
-      const dist = Math.hypot(dx, dy);
-      const minDist = this.robotRadius + obj.radiusM;
-      if (dist >= minDist) continue;
+      if (obj.collected || obj.held || obj.inFlight || obj.containedBasketId || (obj.elevationLevel ?? 0) > 0) continue;
+      if ((obj.baseY ?? 0) > 0.16) continue;
 
-      const nx = dist > 1e-9 ? dx / dist : Math.cos(this.headingRad);
-      const ny = dist > 1e-9 ? dy / dist : Math.sin(this.headingRad);
-      const overlap = minDist - dist;
+      const intakeCanSwallow =
+        this.intakeActive &&
+        !cargoFull &&
+        (obj.kind === 'ball' || obj.kind === 'cube');
 
-      if (obj.kind === 'heavy_crate') {
-        if (canPushHeavy) {
-          obj.x = clamp(obj.x + nx * overlap, obj.radiusM, this.arena.widthM - obj.radiusM);
-          obj.y = clamp(obj.y + ny * overlap, obj.radiusM, this.arena.heightM - obj.radiusM);
-          for (const obs of this.arena.obstacles ?? []) {
-            const obsRes = this.resolveCircleAABB(obj.x, obj.y, obj.radiusM, obs);
-            if (obsRes.hit) {
-              obj.x = obsRes.x;
-              obj.y = obsRes.y;
-            }
-          }
-          const postDx = obj.x - this.x;
-          const postDy = obj.y - this.y;
-          const postDist = Math.hypot(postDx, postDy);
-          if (postDist < minDist && postDist > 1e-9) {
-            const pnx = postDx / postDist;
-            const pny = postDy / postDist;
-            this.x = obj.x - pnx * minDist;
-            this.y = obj.y - pny * minDist;
-          }
-        } else {
-          this.x = obj.x - nx * minDist;
-          this.y = obj.y - ny * minDist;
-          const vn = this.vx * nx + this.vy * ny;
+      for (const box of profile.colliders) {
+        if (box.role === 'intake_drum' && intakeCanSwallow) continue;
+        if (box.role === 'tool_lifted' && this.liftLevel > 0) continue;
+
+        const rOBB = localBoxToWorldOBB(this.x, this.y, this.headingRad, box);
+        const res = this.resolveObjectAgainstObjOrBox(obj, rOBB);
+        if (!res.hit) continue;
+
+        if (obj.kind === 'heavy_crate' && !canPushHeavy) {
+          this.x -= res.mtvX;
+          this.y -= res.mtvY;
+          const vn = this.vx * res.nx + this.vy * res.ny;
           if (vn > 0) {
-            this.vx -= 1.35 * vn * nx;
-            this.vy -= 1.35 * vn * ny;
+            this.vx -= 1.35 * vn * res.nx;
+            this.vy -= 1.35 * vn * res.ny;
           }
           contacts.add(`object:${obj.id}`);
+        } else {
+          obj.x += res.mtvX;
+          obj.y += res.mtvY;
+          this.resolveObjectStatic(obj);
+          this.resolveObjectsEnvironmentAndPairs();
+
+          // If object is pinned against a wall, obstacle, or another object, push robot back cleanly
+          const recheckOBB = localBoxToWorldOBB(this.x, this.y, this.headingRad, box);
+          const recheck = this.resolveObjectAgainstObjOrBox(obj, recheckOBB);
+          if (recheck.hit) {
+            this.x -= recheck.mtvX;
+            this.y -= recheck.mtvY;
+            const vn = this.vx * recheck.nx + this.vy * recheck.ny;
+            if (vn > 0) {
+              this.vx -= vn * recheck.nx;
+              this.vy -= vn * recheck.ny;
+            }
+          }
         }
-      } else {
-        obj.x = clamp(obj.x + nx * overlap, obj.radiusM, this.arena.widthM - obj.radiusM);
-        obj.y = clamp(obj.y + ny * overlap, obj.radiusM, this.arena.heightM - obj.radiusM);
+      }
+    }
+
+    // Low-held object (liftLevel === 0) must push loose ground objects cleanly with zero clipping
+    if (this.heldObjectId && this.liftLevel === 0) {
+      const held = this.objects.find((o) => o.id === this.heldObjectId);
+      if (held) {
+        this.updateHeldObject();
+        for (const other of this.objects) {
+          if (
+            other.id === held.id ||
+            other.collected ||
+            other.held ||
+            other.inFlight ||
+            other.containedBasketId ||
+            (other.elevationLevel ?? 0) > 0 ||
+            (other.baseY ?? 0) > 0.16
+          ) {
+            continue;
+          }
+          const res = this.resolvePairMtv(other, held);
+          if (!res.hit) continue;
+
+          if (other.kind === 'heavy_crate' && !canPushHeavy) {
+            this.x -= res.mtvX;
+            this.y -= res.mtvY;
+            this.updateHeldObject();
+            const norm = Math.hypot(res.mtvX, res.mtvY) || 1;
+            const nx = res.mtvX / norm;
+            const ny = res.mtvY / norm;
+            const vn = this.vx * nx + this.vy * ny;
+            if (vn > 0) {
+              this.vx -= 1.35 * vn * nx;
+              this.vy -= 1.35 * vn * ny;
+            }
+            contacts.add(`object:${other.id}`);
+          } else {
+            other.x += res.mtvX;
+            other.y += res.mtvY;
+            this.resolveObjectStatic(other);
+            this.resolveObjectsEnvironmentAndPairs();
+            const recheck = this.resolvePairMtv(other, held);
+            if (recheck.hit) {
+              this.x -= recheck.mtvX;
+              this.y -= recheck.mtvY;
+              this.updateHeldObject();
+              const norm = Math.hypot(recheck.mtvX, recheck.mtvY) || 1;
+              const nx = recheck.mtvX / norm;
+              const ny = recheck.mtvY / norm;
+              const vn = this.vx * nx + this.vy * ny;
+              if (vn > 0) {
+                this.vx -= vn * nx;
+                this.vy -= vn * ny;
+              }
+            }
+          }
+        }
       }
     }
   }
 
-  private grabEnergyCore(): boolean {
+  private resolvePairMtv(
+    a: ArenaObject,
+    b: ArenaObject
+  ): { hit: boolean; mtvX: number; mtvY: number } {
+    const aIsBox = isBoxPiece(a.kind);
+    const bIsBox = isBoxPiece(b.kind);
+
+    if (aIsBox && bIsBox) {
+      const res = resolveOBBOBB(objectAsWorldOBB(a), objectAsWorldOBB(b));
+      return res.hit ? { hit: true, mtvX: res.mtvX, mtvY: res.mtvY } : { hit: false, mtvX: 0, mtvY: 0 };
+    }
+    if (!aIsBox && bIsBox) {
+      const res = resolveCircleWorldOBB(a.x, a.y, a.radiusM, objectAsWorldOBB(b));
+      return res.hit ? { hit: true, mtvX: res.mtvX, mtvY: res.mtvY } : { hit: false, mtvX: 0, mtvY: 0 };
+    }
+    if (aIsBox && !bIsBox) {
+      const res = resolveCircleWorldOBB(b.x, b.y, b.radiusM, objectAsWorldOBB(a));
+      return res.hit ? { hit: true, mtvX: -res.mtvX, mtvY: -res.mtvY } : { hit: false, mtvX: 0, mtvY: 0 };
+    }
+    const dx = a.x - b.x;
+    const dy = a.y - b.y;
+    const dist = Math.hypot(dx, dy);
+    const minDist = a.radiusM + b.radiusM;
+    if (dist >= minDist) return { hit: false, mtvX: 0, mtvY: 0 };
+    const nx = dist > 1e-9 ? dx / dist : 1;
+    const ny = dist > 1e-9 ? dy / dist : 0;
+    const push = minDist - dist;
+    return { hit: true, mtvX: nx * push, mtvY: ny * push };
+  }
+
+  private pushRobotOutOfObjects(profile: RobotColliderProfile): void {
+    const capacity = this.stats.cargoCapacity;
+    const cargoFull = this.collectedCubeIds.length >= capacity;
+
+    for (const obj of this.objects) {
+      if (obj.collected || obj.held || obj.inFlight || obj.containedBasketId || (obj.elevationLevel ?? 0) > 0) continue;
+      if ((obj.baseY ?? 0) > 0.16) continue;
+      const intakeCanSwallow =
+        this.intakeActive &&
+        !cargoFull &&
+        (obj.kind === 'ball' || obj.kind === 'cube');
+
+      for (const box of profile.colliders) {
+        if (box.role === 'intake_drum' && intakeCanSwallow) continue;
+        if (box.role === 'tool_lifted' && this.liftLevel > 0) continue;
+        const rOBB = localBoxToWorldOBB(this.x, this.y, this.headingRad, box);
+        const res = this.resolveObjectAgainstObjOrBox(obj, rOBB);
+        if (res.hit) {
+          this.x -= res.mtvX;
+          this.y -= res.mtvY;
+          const vn = this.vx * res.nx + this.vy * res.ny;
+          if (vn > 0) {
+            this.vx -= vn * res.nx;
+            this.vy -= vn * res.ny;
+          }
+        }
+      }
+    }
+
+    if (this.heldObjectId && this.liftLevel === 0) {
+      const held = this.objects.find((o) => o.id === this.heldObjectId);
+      if (held) {
+        this.updateHeldObject();
+        for (const other of this.objects) {
+          if (
+            other.id === held.id ||
+            other.collected ||
+            other.held ||
+            other.inFlight ||
+            other.containedBasketId ||
+            (other.elevationLevel ?? 0) > 0 ||
+            (other.baseY ?? 0) > 0.16
+          ) {
+            continue;
+          }
+          const res = this.resolvePairMtv(other, held);
+          if (res.hit) {
+            this.x -= res.mtvX;
+            this.y -= res.mtvY;
+            this.updateHeldObject();
+            const norm = Math.hypot(res.mtvX, res.mtvY) || 1;
+            const nx = res.mtvX / norm;
+            const ny = res.mtvY / norm;
+            const vn = this.vx * nx + this.vy * ny;
+            if (vn > 0) {
+              this.vx -= vn * nx;
+              this.vy -= vn * ny;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private resolveObjectsEnvironmentAndPairs(): void {
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = 0; i < this.objects.length; i++) {
+        const a = this.objects[i];
+        if (a.collected || a.held || a.inFlight || (a.elevationLevel ?? 0) > 0) continue;
+        if ((a.baseY ?? 0) > 0.16) continue;
+        const aBot = a.baseY ?? 0;
+        const aTop = aBot + objectPhysicalHeight(a.kind, a.radiusM);
+
+        for (let j = i + 1; j < this.objects.length; j++) {
+          const b = this.objects[j];
+          if (b.collected || b.held || b.inFlight || (b.elevationLevel ?? 0) > 0) continue;
+          if ((b.baseY ?? 0) > 0.16) continue;
+          if ((a.containedBasketId ?? null) !== (b.containedBasketId ?? null)) continue;
+          const bBot = b.baseY ?? 0;
+          const bTop = bBot + objectPhysicalHeight(b.kind, b.radiusM);
+          if (aTop <= bBot + 0.01 || bTop <= aBot + 0.01) continue;
+
+          const res = this.resolvePairMtv(a, b);
+          if (!res.hit) continue;
+          const { mtvX, mtvY } = res;
+
+          if (a.kind === 'heavy_crate' && b.kind !== 'heavy_crate') {
+            b.x -= mtvX;
+            b.y -= mtvY;
+            this.resolveObjectStatic(b);
+          } else if (b.kind === 'heavy_crate' && a.kind !== 'heavy_crate') {
+            a.x += mtvX;
+            a.y += mtvY;
+            this.resolveObjectStatic(a);
+          } else {
+            const origBX = b.x;
+            const origBY = b.y;
+            b.x -= mtvX * 0.5;
+            b.y -= mtvY * 0.5;
+            this.resolveObjectStatic(b);
+            const actualBX = b.x - origBX;
+            const actualBY = b.y - origBY;
+            // Any motion of `b` blocked by a wall/obstacle gets pushed back onto `a`
+            a.x += mtvX + actualBX;
+            a.y += mtvY + actualBY;
+            this.resolveObjectStatic(a);
+          }
+        }
+
+        this.resolveObjectStatic(a);
+      }
+    }
+  }
+
+  private settleStackedObjects(): void {
+    const byHeight = [...this.objects].sort((u, v) => (u.baseY ?? 0) - (v.baseY ?? 0));
+    for (const obj of byHeight) {
+      if (obj.collected || obj.held || obj.inFlight || (obj.elevationLevel ?? 0) > 0) continue;
+      const curBase = obj.baseY ?? 0;
+      if (curBase <= 0.025) continue;
+      const hasSupport = byHeight.some((other) => {
+        if (other.id === obj.id || other.collected || other.held || other.inFlight) return false;
+        const otherTop = (other.baseY ?? 0) + objectPhysicalHeight(other.kind, other.radiusM);
+        return (
+          Math.abs(otherTop - curBase) <= 0.03 &&
+          Math.hypot(obj.x - other.x, obj.y - other.y) <= obj.radiusM + other.radiusM + 0.04
+        );
+      });
+      if (!hasSupport) {
+        obj.baseY = 0;
+      }
+    }
+  }
+
+  private toRobotLocal(px: number, py: number): { fwd: number; lat: number } {
+    const fx = Math.cos(this.headingRad);
+    const fy = Math.sin(this.headingRad);
+    const lx = -fy;
+    const ly = fx;
+    const dx = px - this.x;
+    const dy = py - this.y;
+    return {
+      fwd: dx * fx + dy * fy,
+      lat: dx * lx + dy * ly,
+    };
+  }
+
+  private grabWithClaw(): boolean {
     this.clawClosed = true;
-    return this.grabNearestFrontItem(['energy_core', 'cube']);
+    if (this.heldObjectId !== null) return true;
+    const profile = this.getColliderProfile();
+    const pocket = profile.clawPocket;
+    if (!pocket) return false;
+
+    const allowedKinds: readonly ArenaObjectKind[] = ['game_cube', 'ball', 'cube', 'energy_core'];
+    const liftBaseM = this.liftLevel * 0.15;
+
+    let best: ArenaObject | null = null;
+    let bestScore = Infinity;
+    for (const obj of this.objects) {
+      if (!allowedKinds.includes(obj.kind) || obj.held || obj.collected || obj.inFlight) continue;
+      if (Math.abs((obj.baseY ?? 0) - liftBaseM) > 0.24) continue;
+      const { fwd, lat } = this.toRobotLocal(obj.x, obj.y);
+      if (
+        fwd < pocket.minFwd ||
+        fwd > pocket.maxFwd + obj.radiusM ||
+        Math.abs(lat) > pocket.maxAbsLat
+      ) {
+        continue;
+      }
+      const score = Math.hypot(fwd - pocket.gripFwdM, lat);
+      if (score < bestScore) {
+        bestScore = score;
+        best = obj;
+      }
+    }
+
+    if (!best) return false;
+    best.held = true;
+    best.baseY = 0;
+    best.scoredGoalId = null;
+    best.elevationLevel = 0;
+    this.heldObjectId = best.id;
+    this.updateHeldObject();
+    return true;
   }
 
   private grabMagneticItem(): boolean {
     if (!this.magnetLowered) return false;
-    return this.grabNearestFrontItem(['cube', 'energy_core']);
-  }
-
-  private grabNearestFrontItem(allowedKinds: readonly ArenaObjectKind[]): boolean {
     if (this.heldObjectId !== null) return true;
+    const profile = this.getColliderProfile();
+    const disc = profile.magnetDisc;
+    if (!disc) return false;
 
-    const tipX = this.x + Math.cos(this.headingRad) * this.robotRadius;
-    const tipY = this.y + Math.sin(this.headingRad) * this.robotRadius;
+    const allowedKinds: readonly ArenaObjectKind[] = ['metal_cube', 'energy_core'];
+    const liftBaseM = this.liftLevel * 0.15;
+    const discX = this.x + Math.cos(this.headingRad) * disc.discFwdM;
+    const discY = this.y + Math.sin(this.headingRad) * disc.discFwdM;
 
     let best: ArenaObject | null = null;
     let bestDist = Infinity;
     for (const obj of this.objects) {
-      if (!allowedKinds.includes(obj.kind) || obj.held || obj.collected) continue;
-      const d = Math.hypot(obj.x - tipX, obj.y - tipY);
-      if (d <= obj.radiusM + 0.25 && d < bestDist) {
+      if (!allowedKinds.includes(obj.kind) || obj.held || obj.collected || obj.inFlight) continue;
+      if (Math.abs((obj.baseY ?? 0) - liftBaseM) > 0.24) continue;
+      const d = Math.hypot(obj.x - discX, obj.y - discY);
+      if (d <= disc.discRadiusM + obj.radiusM * 0.85 && d < bestDist) {
         bestDist = d;
         best = obj;
       }
@@ -722,6 +1898,9 @@ export class Physics2DWorld implements VmHost {
 
     if (!best) return false;
     best.held = true;
+    best.baseY = 0;
+    best.scoredGoalId = null;
+    best.elevationLevel = 0;
     this.heldObjectId = best.id;
     this.updateHeldObject();
     return true;
@@ -733,9 +1912,52 @@ export class Physics2DWorld implements VmHost {
     const obj = this.objects.find((o) => o.id === this.heldObjectId);
     if (obj) {
       obj.held = false;
-      const offset = this.robotRadius + obj.radiusM + 0.04;
-      obj.x = clamp(this.x + Math.cos(this.headingRad) * offset, obj.radiusM, this.arena.widthM - obj.radiusM);
-      obj.y = clamp(this.y + Math.sin(this.headingRad) * offset, obj.radiusM, this.arena.heightM - obj.radiusM);
+      const profile = this.getColliderProfile();
+      const offset = this.getHeldForwardOffsetM(profile, obj.radiusM);
+      const ext = objectHalfExtentM(obj);
+      const tipX = clamp(this.x + Math.cos(this.headingRad) * offset, ext, this.arena.widthM - ext);
+      const tipY = clamp(this.y + Math.sin(this.headingRad) * offset, ext, this.arena.heightM - ext);
+
+      let placedGoal: GoalZone | null = null;
+      if (this.liftLevel > 0) {
+        for (const goal of this.arena.goalZones ?? []) {
+          if (goal.kind !== 'elevated_goal' || goal.levelRequired > this.liftLevel) continue;
+          if (goal.color && goal.color !== 'any' && obj.color !== goal.color) continue;
+          const expanded: RectZone = {
+            x: goal.x,
+            y: goal.y,
+            widthM: goal.widthM + 0.26,
+            heightM: goal.heightM + 0.26,
+          };
+          if (pointInRect(tipX, tipY, expanded)) {
+            placedGoal = goal;
+            break;
+          }
+        }
+      }
+
+      if (placedGoal) {
+        obj.x = clamp(
+          tipX,
+          placedGoal.x - placedGoal.widthM / 2 + ext,
+          placedGoal.x + placedGoal.widthM / 2 - ext
+        );
+        obj.y = clamp(
+          tipY,
+          placedGoal.y - placedGoal.heightM / 2 + ext,
+          placedGoal.y + placedGoal.heightM / 2 - ext
+        );
+        obj.baseY = placedGoal.levelRequired === 2 ? 0.34 : 0.18;
+        obj.elevationLevel = placedGoal.levelRequired;
+        obj.scoredGoalId = placedGoal.id;
+      } else {
+        obj.x = tipX;
+        obj.y = tipY;
+        obj.baseY = 0;
+        obj.elevationLevel = 0;
+        this.resolveObjectStatic(obj);
+        obj.scoredGoalId = this.findLandingGoalId(obj.x, obj.y, obj.color);
+      }
     }
     this.heldObjectId = null;
   }
@@ -747,38 +1969,186 @@ export class Physics2DWorld implements VmHost {
       this.heldObjectId = null;
       return;
     }
-    const offset = this.robotRadius + obj.radiusM + 0.02;
-    obj.x = clamp(this.x + Math.cos(this.headingRad) * offset, obj.radiusM, this.arena.widthM - obj.radiusM);
-    obj.y = clamp(this.y + Math.sin(this.headingRad) * offset, obj.radiusM, this.arena.heightM - obj.radiusM);
+    const profile = this.getColliderProfile();
+    const offset = this.getHeldForwardOffsetM(profile, obj.radiusM);
+    const ext = objectHalfExtentM(obj);
+    obj.x = clamp(this.x + Math.cos(this.headingRad) * offset, ext, this.arena.widthM - ext);
+    obj.y = clamp(this.y + Math.sin(this.headingRad) * offset, ext, this.arena.heightM - ext);
   }
 
   private sweepCubes(): void {
     const capacity = this.stats.cargoCapacity;
+    if (this.collectedCubeIds.length >= capacity) return;
+    const profile = this.getColliderProfile();
+    const mouth = profile.intakeMouth;
+    if (!mouth) return;
+
+    const mode: 'bay' | 'catapult' =
+      this.config.topTool === 'catapult_launcher' ? 'catapult' : 'bay';
+
     for (const obj of this.objects) {
       if (this.collectedCubeIds.length >= capacity) break;
-      if (obj.kind !== 'cube' || obj.collected || obj.held) continue;
-      const dist = Math.hypot(obj.x - this.x, obj.y - this.y);
-      if (dist <= this.robotRadius + obj.radiusM + 0.12) {
-        obj.collected = true;
-        this.collectedCubeIds.push(obj.id);
+      if ((obj.kind !== 'cube' && obj.kind !== 'ball') || obj.collected || obj.held || obj.inFlight) continue;
+      if ((obj.elevationLevel ?? 0) > 0 || (obj.baseY ?? 0) > 0.14) continue;
+
+      const { fwd, lat } = this.toRobotLocal(obj.x, obj.y);
+      if (
+        fwd + obj.radiusM < mouth.minFwd ||
+        fwd - obj.radiusM > mouth.maxFwd ||
+        Math.abs(lat) > mouth.maxAbsLat
+      ) {
+        continue;
       }
+
+      obj.collected = true;
+      obj.scoredGoalId = null;
+      this.collectedCubeIds.push(obj.id);
+
+      const usedSlots = new Set(this.cargoQueue.map((c) => c.slotIndex));
+      let slotIndex = 0;
+      while (usedSlots.has(slotIndex) && slotIndex < capacity - 1) {
+        slotIndex++;
+      }
+      this.cargoQueue.push({
+        objectId: obj.id,
+        color: obj.color,
+        radiusM: obj.radiusM,
+        progress: 0,
+        slotIndex,
+        mode,
+      });
     }
   }
 
   private launchCatapult(): boolean {
     if (this.catapultCooldownSec > 0 || this.collectedCubeIds.length === 0) return false;
-    const batchSize = Math.min(3, this.collectedCubeIds.length);
+    const batchSize = Math.min(2, this.collectedCubeIds.length);
     const batch = this.collectedCubeIds.splice(-batchSize, batchSize);
     this.catapultCooldownSec = CATAPULT_RELOAD_SEC;
 
+    const profile = this.getColliderProfile();
+    const fx = Math.cos(this.headingRad);
+    const fy = Math.sin(this.headingRad);
+    const lx = -fy;
+    const ly = fx;
+    const scoopFwd = profile.catapultScoopFwdM ?? -this.robotRadius;
+
     batch.forEach((id, idx) => {
+      const cargoIdx = this.cargoQueue.findIndex((c) => c.objectId === id);
+      const slotIndex = cargoIdx >= 0 ? this.cargoQueue[cargoIdx].slotIndex : idx;
+      if (cargoIdx >= 0) {
+        this.cargoQueue.splice(cargoIdx, 1);
+      }
+
       const obj = this.objects.find((o) => o.id === id);
       if (obj) {
         obj.collected = false;
+        obj.inFlight = true;
+        obj.scoredGoalId = null;
+        const slotLat = (slotIndex === 0 ? -1 : 1) * (profile.catapultBasketHalfWM * 0.48);
+        const startX = clamp(
+          this.x + fx * scoopFwd + lx * slotLat,
+          obj.radiusM,
+          this.arena.widthM - obj.radiusM
+        );
+        const startY = clamp(
+          this.y + fy * scoopFwd + ly * slotLat,
+          obj.radiusM,
+          this.arena.heightM - obj.radiusM
+        );
         const fanAngle = this.headingRad + (idx - (batch.length - 1) / 2) * 0.14;
-        const lobDist = this.robotRadius + 0.95 + idx * 0.08;
-        obj.x = clamp(this.x + Math.cos(fanAngle) * lobDist, obj.radiusM, this.arena.widthM - obj.radiusM);
-        obj.y = clamp(this.y + Math.sin(fanAngle) * lobDist, obj.radiusM, this.arena.heightM - obj.radiusM);
+        const lobDist = this.robotRadius + 1.05 + idx * 0.08;
+        const rawTargetX = clamp(
+          this.x + Math.cos(fanAngle) * lobDist,
+          obj.radiusM,
+          this.arena.widthM - obj.radiusM
+        );
+        const rawTargetY = clamp(
+          this.y + Math.sin(fanAngle) * lobDist,
+          obj.radiusM,
+          this.arena.heightM - obj.radiusM
+        );
+        const startH = profile.catapultScoopHeightM;
+        const endH = obj.radiusM;
+        let targetX = rawTargetX;
+        let targetY = rawTargetY;
+        let targetHeightM = endH;
+        let capturedBasketId: string | null = null;
+
+        for (const goal of this.arena.goalZones ?? []) {
+          if (goal.kind !== 'catapult_basket') continue;
+          const basketR = goal.radiusM ?? Math.min(goal.widthM, goal.heightM) / 2;
+          const basketTopY = (goal.baseY ?? 0) + CATAPULT_BASKET_HEIGHT_M;
+          const arcY = (t: number) =>
+            startH * (1 - t) + endH * t + 4 * t * (1 - t) * CATAPULT_ARC_HEIGHT_M;
+
+          let tRim = 1.0;
+          for (let i = 50; i <= 100; i++) {
+            const t = i / 100;
+            if (arcY(t) <= basketTopY) {
+              tRim = t;
+              break;
+            }
+          }
+          const peakY = arcY(0.5);
+          const rimX = startX + (rawTargetX - startX) * tRim;
+          const rimY = startY + (rawTargetY - startY) * tRim;
+          const distAtRim = Math.hypot(rimX - goal.x, rimY - goal.y);
+          const distAtFloor = Math.hypot(rawTargetX - goal.x, rawTargetY - goal.y);
+
+          const insideCatch =
+            peakY >= basketTopY - 0.02 &&
+            ((distAtRim <= basketR + 0.022 && distAtFloor <= basketR + 0.16) ||
+              distAtFloor <= basketR * 0.92);
+
+          if (insideCatch) {
+            capturedBasketId = goal.id;
+            targetHeightM = (goal.baseY ?? 0) + CATAPULT_BASKET_BASE_TOP_M;
+            const innerR = Math.max(0.035, basketR * 0.72 - obj.radiusM);
+            const spread = (idx - (batch.length - 1) / 2) * obj.radiusM * 1.35;
+            const midX = (rimX + rawTargetX) * 0.5;
+            const midY = (rimY + rawTargetY) * 0.5;
+            const dx = midX - goal.x + lx * spread;
+            const dy = midY - goal.y + ly * spread;
+            const d = Math.hypot(dx, dy);
+            if (d > innerR && d > 1e-9) {
+              targetX = goal.x + (dx / d) * innerR;
+              targetY = goal.y + (dy / d) * innerR;
+            } else {
+              targetX = goal.x + dx;
+              targetY = goal.y + dy;
+            }
+            break;
+          }
+
+          if (peakY >= basketTopY - 0.05 && distAtRim <= basketR + obj.radiusM + 0.032) {
+            const outDist = basketR + obj.radiusM + 0.065;
+            const dx = rimX - goal.x;
+            const dy = rimY - goal.y;
+            const d = Math.hypot(dx, dy);
+            const nx = d > 1e-9 ? dx / d : -fx;
+            const ny = d > 1e-9 ? dy / d : -fy;
+            targetX = clamp(goal.x + nx * outDist, obj.radiusM, this.arena.widthM - obj.radiusM);
+            targetY = clamp(goal.y + ny * outDist, obj.radiusM, this.arena.heightM - obj.radiusM);
+            break;
+          }
+        }
+
+        obj.x = startX;
+        obj.y = startY;
+        this.projectiles.push({
+          objectId: obj.id,
+          color: obj.color,
+          startX,
+          startY,
+          startHeightM: startH,
+          targetX,
+          targetY,
+          targetHeightM,
+          capturedBasketId,
+          durationSec: CATAPULT_FLIGHT_SEC,
+          elapsedSec: 0,
+        });
       }
     });
     return true;
@@ -786,70 +2156,128 @@ export class Physics2DWorld implements VmHost {
 
   private ejectCollectedItems(direction: 'front' | 'rear'): number {
     const count = this.collectedCubeIds.length;
+    const profile = this.getColliderProfile();
     const dirSign = direction === 'front' ? 1 : -1;
     const fx = Math.cos(this.headingRad) * dirSign;
     const fy = Math.sin(this.headingRad) * dirSign;
     const rx = Math.sin(this.headingRad);
     const ry = -Math.cos(this.headingRad);
+    const mouthEdge = profile.intakeMouth?.drumFrontFwdM ?? profile.maxFwdM;
 
     this.collectedCubeIds.forEach((id, idx) => {
       const obj = this.objects.find((o) => o.id === id);
       if (!obj) return;
       obj.collected = false;
-      const forward = this.robotRadius + obj.radiusM + 0.08 + idx * 0.06;
-      const lateral = (idx - (count - 1) / 2) * (obj.radiusM * 2.2);
+      const forward = mouthEdge + obj.radiusM + 0.03 + Math.floor(idx / 3) * (obj.radiusM * 2.1);
+      const lateral =
+        ((idx % Math.min(3, count)) - (Math.min(3, count) - 1) / 2) * (obj.radiusM * 2.1);
       obj.x = clamp(this.x + fx * forward + rx * lateral, obj.radiusM, this.arena.widthM - obj.radiusM);
       obj.y = clamp(this.y + fy * forward + ry * lateral, obj.radiusM, this.arena.heightM - obj.radiusM);
+      this.resolveObjectStatic(obj);
+      obj.scoredGoalId = this.findLandingGoalId(obj.x, obj.y, obj.color);
     });
 
     this.collectedCubeIds = [];
+    this.cargoQueue = [];
     return count;
   }
 
-  private raycastDistanceCm(): number {
+  private getDistanceRayOriginWorld(): { ox: number; oy: number; originHeightM: number } {
+    const fx = Math.cos(this.headingRad);
+    const fy = Math.sin(this.headingRad);
+    const lx = -fy;
+    const ly = fx;
+    const eye = getDistanceSensorEyeLocalM(this.config);
+    return {
+      ox: this.x + fx * eye.fwdM + lx * eye.latM,
+      oy: this.y + fy * eye.fwdM + ly * eye.latM,
+      originHeightM: eye.heightM,
+    };
+  }
+
+  private raycastDistance(): { distanceCm: number; hitHeightM: number } {
     const dx = Math.cos(this.headingRad);
     const dy = Math.sin(this.headingRad);
-    const ox = this.x + dx * this.robotRadius;
-    const oy = this.y + dy * this.robotRadius;
+    const { ox, oy, originHeightM } = this.getDistanceRayOriginWorld();
 
     let minT = Infinity;
+    let hitHeightM = Math.min(originHeightM * 0.72, 0.14);
 
-    if (dx > 1e-9) minT = Math.min(minT, (this.arena.widthM - ox) / dx);
-    else if (dx < -1e-9) minT = Math.min(minT, (0 - ox) / dx);
-    if (dy > 1e-9) minT = Math.min(minT, (this.arena.heightM - oy) / dy);
-    else if (dy < -1e-9) minT = Math.min(minT, (0 - oy) / dy);
+    const recordHit = (t: number | null, targetH: number) => {
+      if (t !== null && t < minT) {
+        minT = t;
+        hitHeightM = targetH;
+      }
+    };
+
+    const perimeterH = Math.min(originHeightM * 0.72, 0.14);
+    if (dx > 1e-9) recordHit((this.arena.widthM - ox) / dx, perimeterH);
+    else if (dx < -1e-9) recordHit((0 - ox) / dx, perimeterH);
+    if (dy > 1e-9) recordHit((this.arena.heightM - oy) / dy, perimeterH);
+    else if (dy < -1e-9) recordHit((0 - oy) / dy, perimeterH);
 
     for (const obs of this.arena.obstacles ?? []) {
-      const t = rayAABB(
-        ox,
-        oy,
-        dx,
-        dy,
-        obs.x - obs.widthM / 2,
-        obs.x + obs.widthM / 2,
-        obs.y - obs.heightM / 2,
-        obs.y + obs.heightM / 2
-      );
-      if (t !== null && t < minT) minT = t;
+      const t = rayOBB(ox, oy, dx, dy, obs, obs.rotationRad ?? 0);
+      const obsH = obs.kind === 'low_barrier' ? 0.048 : Math.min(originHeightM * 0.72, 0.13);
+      recordHit(t, obsH);
+    }
+
+    for (const goal of this.arena.goalZones ?? []) {
+      if (goal.kind === 'elevated_goal') {
+        const t = rayOBB(ox, oy, dx, dy, goal, 0);
+        recordHit(t, goal.levelRequired === 2 ? 0.16 : 0.1);
+      } else if (goal.kind === 'catapult_basket') {
+        const r = goal.radiusM ?? Math.min(goal.widthM, goal.heightM) / 2;
+        const t = rayCircle(ox, oy, dx, dy, goal.x, goal.y, r);
+        recordHit(t, (goal.baseY ?? 0) + 0.12);
+      }
     }
 
     for (const obj of this.objects) {
-      if (obj.collected || obj.held) continue;
-      const t = rayCircle(ox, oy, dx, dy, obj.x, obj.y, obj.radiusM);
-      if (t !== null && t < minT) minT = t;
+      if (obj.collected || obj.held || obj.inFlight || obj.containedBasketId || (obj.baseY ?? 0) > 0.18) {
+        continue;
+      }
+      let t: number | null;
+      if (isBoxPiece(obj.kind)) {
+        const s = obj.radiusM * 1.85;
+        t = rayOBB(ox, oy, dx, dy, { x: obj.x, y: obj.y, widthM: s, heightM: s }, 0);
+      } else {
+        t = rayCircle(ox, oy, dx, dy, obj.x, obj.y, obj.radiusM);
+      }
+      const objBase = obj.baseY ?? 0;
+      const objHitH =
+        obj.kind === 'heavy_crate'
+          ? objBase + 0.1
+          : isBoxPiece(obj.kind)
+            ? objBase + obj.radiusM
+            : objBase + obj.radiusM * 1.05;
+      recordHit(t, objHitH);
     }
 
-    if (!Number.isFinite(minT)) return MAX_ULTRASONIC_CM;
-    return Math.min(MAX_ULTRASONIC_CM, Math.max(0, minT) * 100);
+    if (!Number.isFinite(minT)) {
+      return { distanceCm: MAX_ULTRASONIC_CM, hitHeightM };
+    }
+    const cm = Math.min(MAX_ULTRASONIC_CM, Math.max(0, minT) * 100);
+    return {
+      distanceCm: Math.round(cm * 10) / 10,
+      hitHeightM,
+    };
+  }
+
+  private getColorSensorSampleWorld(): { sx: number; sy: number } {
+    const origin = getColorSensorSampleLocalM(this.config);
+    return {
+      sx: this.x + Math.cos(this.headingRad) * origin.fwdM,
+      sy: this.y + Math.sin(this.headingRad) * origin.fwdM,
+    };
   }
 
   private sampleColorSensor(): SensorColor {
-    const sx = this.x + Math.cos(this.headingRad) * (this.robotRadius + 0.05);
-    const sy = this.y + Math.sin(this.headingRad) * (this.robotRadius + 0.05);
+    const { sx, sy } = this.getColorSensorSampleWorld();
 
     for (const obj of this.objects) {
-      if (obj.collected) continue;
-      if (Math.hypot(obj.x - sx, obj.y - sy) <= obj.radiusM + 0.08) {
+      if (obj.collected || obj.inFlight) continue;
+      if (Math.hypot(obj.x - sx, obj.y - sy) <= obj.radiusM + 0.085) {
         return obj.color;
       }
     }
@@ -864,31 +2292,83 @@ export class Physics2DWorld implements VmHost {
   }
 
   private hasNearbyColorObject(): boolean {
-    const sx = this.x + Math.cos(this.headingRad) * (this.robotRadius + 0.05);
-    const sy = this.y + Math.sin(this.headingRad) * (this.robotRadius + 0.05);
+    const { sx, sy } = this.getColorSensorSampleWorld();
 
     for (const obj of this.objects) {
-      if (obj.collected) continue;
-      if (Math.hypot(obj.x - sx, obj.y - sy) <= obj.radiusM + 0.08) {
+      if (obj.collected || obj.inFlight) continue;
+      if (Math.hypot(obj.x - sx, obj.y - sy) <= obj.radiusM + 0.085) {
         return true;
       }
     }
     return false;
   }
 
-  private isOnFloorLine(): boolean {
-    const nx = this.x + Math.cos(this.headingRad) * this.robotRadius;
-    const ny = this.y + Math.sin(this.headingRad) * this.robotRadius;
+  private isPointOnLine(px: number, py: number): boolean {
+    for (const zone of this.arena.colorZones ?? []) {
+      if (zone.color === 'black' && pointInRect(px, py, zone)) {
+        return true;
+      }
+    }
+    for (const path of this.arena.linePaths ?? []) {
+      const nearest = nearestPointOnLinePath(px, py, path);
+      if (nearest.dist <= path.widthM / 2 + 0.015) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private isOnLegacyBlackZone(): boolean {
+    const { fwdM } = getLineFollowerLocalM(this.config);
+    const nx = this.x + Math.cos(this.headingRad) * fwdM;
+    const ny = this.y + Math.sin(this.headingRad) * fwdM;
     return (this.arena.colorZones ?? []).some(
       (zone) => zone.color === 'black' && (pointInRect(nx, ny, zone) || pointInRect(this.x, this.y, zone))
     );
   }
 
-  private sampleLineOffset(): number {
-    const nx = this.x + Math.cos(this.headingRad) * this.robotRadius;
-    const ny = this.y + Math.sin(this.headingRad) * this.robotRadius;
+  private sampleLineChannels(): { left: boolean; center: boolean; right: boolean } {
+    const { fwdM, channelOffsetM } = getLineFollowerLocalM(this.config);
+    const nx = this.x + Math.cos(this.headingRad) * fwdM;
+    const ny = this.y + Math.sin(this.headingRad) * fwdM;
     const rx = Math.sin(this.headingRad);
     const ry = -Math.cos(this.headingRad);
+
+    return {
+      left: this.isPointOnLine(nx - rx * channelOffsetM, ny - ry * channelOffsetM),
+      center: this.isPointOnLine(nx, ny),
+      right: this.isPointOnLine(nx + rx * channelOffsetM, ny + ry * channelOffsetM),
+    };
+  }
+
+  private isOnFloorLine(): boolean {
+    const ch = this.sampleLineChannels();
+    return ch.left || ch.center || ch.right || this.isOnLegacyBlackZone();
+  }
+
+  private sampleLineOffset(): number {
+    const { fwdM } = getLineFollowerLocalM(this.config);
+    const nx = this.x + Math.cos(this.headingRad) * fwdM;
+    const ny = this.y + Math.sin(this.headingRad) * fwdM;
+    const rx = Math.sin(this.headingRad);
+    const ry = -Math.cos(this.headingRad);
+
+    let bestDist = Infinity;
+    let bestOffset = 0;
+
+    for (const path of this.arena.linePaths ?? []) {
+      const nearest = nearestPointOnLinePath(nx, ny, path);
+      const maxRange = path.widthM / 2 + 0.09;
+      if (nearest.dist <= maxRange && nearest.dist < bestDist) {
+        bestDist = nearest.dist;
+        const lateralErr = (nearest.cx - nx) * rx + (nearest.cy - ny) * ry;
+        bestOffset = clamp(lateralErr / Math.max(0.05, path.widthM / 2), -1, 1);
+      }
+    }
+
+    if (Number.isFinite(bestDist)) {
+      return bestOffset;
+    }
 
     for (const zone of this.arena.colorZones ?? []) {
       if (zone.color !== 'black') continue;
