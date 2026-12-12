@@ -7,3 +7,11 @@ export interface EditorTelemetrySnapshot {
 }
 
 export const DEFAULT_EDITOR_MODE: EditorMode = 'blocks';
+
+export * from './commandCatalog';
+export * from './errorFormatter';
+export { CodingWorkspace } from './CodingWorkspace';
+export { CommandHelperPalette } from './CommandHelperPalette';
+export { DiagnosticsConsole } from './DiagnosticsConsole';
+export { JavaExportModal } from './JavaExportModal';
+export { PythonCodeEditor, type PythonCodeEditorHandle } from './PythonCodeEditor';
