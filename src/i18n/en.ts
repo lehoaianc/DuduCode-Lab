@@ -7,6 +7,9 @@ export const en = {
   nav: {
     cad: '3D CAD',
     arena: '2D Arena',
+    sandbox: 'Sandbox',
+    practice: 'Practice',
+    soon: 'Soon',
     blocks: 'Blocks',
     python: 'Python',
   },
@@ -223,26 +226,26 @@ export const en = {
       scout: {
         typeLabel: 'Compact',
         subtitle: 'Compact, nimble frame built for tight turns',
-        pro: 'Fastest speed, fits narrow maze gaps.',
-        con: 'Light weight, holds only 1 item.',
+        pro: 'Fastest speed & agility, fits narrow maze gaps.',
+        con: 'Light weight (low push force) and 100% battery.',
       },
       uchannel: {
         typeLabel: 'Standard',
         subtitle: 'Open-center frame with balanced handling',
-        pro: 'Balanced speed and stability, holds 3 items.',
+        pro: 'Balanced speed, traction stability, and 120% battery.',
         con: 'Medium width, average push force.',
       },
       cargo: {
-        typeLabel: 'High-Capacity',
-        subtitle: 'Extended-bay frame built for bulk collection',
-        pro: 'Largest bay (holds 5 items), steady straight drive.',
+        typeLabel: 'Long Wheelbase',
+        subtitle: 'Extended wheelbase frame built for steady tracking',
+        pro: 'Steady straight tracking, 140% battery endurance.',
         con: 'Longer body, wider turning radius.',
       },
       titan: {
         typeLabel: 'Heavy',
         subtitle: 'Wide armored frame built for heavy pushing',
-        pro: 'Strongest push force, zero drift on impact.',
-        con: 'Slowest speed, holds 2 items, wide body.',
+        pro: 'Strongest push force (moves Heavy Crates) & 160% battery.',
+        con: 'Slowest top speed and widest footprint.',
       },
       grip: {
         typeLabel: 'Traction',
@@ -270,21 +273,21 @@ export const en = {
       },
       roller_intake: {
         typeLabel: 'Front Intake',
-        subtitle: 'Spinning roller that pulls game balls inside',
-        pro: 'Fast continuous pickup; feeds the Catapult Launcher.',
-        con: 'Only collects balls, not heavy blocks.',
+        subtitle: 'Spinning roller bay holding up to 2 game balls',
+        pro: 'Collects up to 2 balls fast on any chassis; feeds Catapult.',
+        con: 'Only collects balls (not cubes or crates).',
       },
       servo_claw: {
         typeLabel: 'Front Gripper',
-        subtitle: 'Dual-finger gripper for precise object pickup',
-        pro: 'Grabs blocks or balls cleanly; pairs with Lift.',
-        con: 'Holds only 1 item at a time.',
+        subtitle: 'Dual-finger gripper for Game Cubes and Game Balls',
+        pro: 'Grabs colored Game Cubes & balls; pairs with Slide Lift.',
+        con: 'Holds 1 item at a time; cannot grab Steel Metal Cubes.',
       },
       magnetic_picker: {
         typeLabel: 'Electromagnet',
-        subtitle: 'Overhead crane magnet that drops to snap metal cubes',
-        pro: 'Lower and raise the drop rod to grab cubes cleanly; pairs with Lift.',
-        con: 'Only picks up metal cubes, not balls.',
+        subtitle: 'Overhead crane magnet built exclusively for Metal Cubes',
+        pro: 'Drops to snap heavy Metal Cubes cleanly; pairs with Lift.',
+        con: 'Only picks up Metal Cubes, not balls or Game Cubes.',
       },
       pusher_plow: {
         typeLabel: 'Passive Front',
@@ -294,9 +297,9 @@ export const en = {
       },
       catapult_launcher: {
         typeLabel: 'Arc Outtake',
-        subtitle: 'Rear-mounted spring catapult that lobs up to 3 balls at once',
-        pro: 'Launches up to 3 balls in a high arc over walls and barriers.',
-        con: 'Requires Roller Intake; short reload between launches.',
+        subtitle: 'Rear spring catapult with 2-pocket scoop launching up to 2 balls',
+        pro: 'Feeds balls up the ramp and launches up to 2 balls over barriers.',
+        con: 'One-way feeder ramp (no intake.reverse); short reload after launch.',
       },
       linear_slide_lift: {
         typeLabel: 'Vertical Elevator',
@@ -330,6 +333,145 @@ export const en = {
       },
     },
   },
+  sandbox: {
+    title: 'Sandbox Field',
+    subtitle: 'Free-form 2D Testing',
+    canvasAriaLabel: '3D Sandbox robotics competition field',
+    placeHint: 'Click field to place',
+    rotateHint: 'R to rotate',
+    placement: {
+      stackReady: 'Stack on top',
+      blockedOverlap: 'Blocked: space occupied',
+      blockedRobot: 'Blocked: overlaps robot',
+      blockedMaxHeight: 'Blocked: max stack height reached',
+      blockedBounds: 'Blocked: outside field boundary',
+    },
+    controls: {
+      run: 'Run',
+      pause: 'Pause',
+      resume: 'Resume',
+      step: 'Step',
+      reset: 'Reset',
+      speed: 'Speed',
+      snapOn: 'Snap On',
+      snapOff: 'Free Move',
+      trailOn: 'Trail',
+      clearField: 'Clear Field',
+      gamepad: 'Gamepad',
+      teleopFocusHint: 'Click field to use WASD / Arrow / Space keys',
+    },
+    gamepad: {
+      directMode: 'Direct Drive',
+      teleopMode: 'TeleOp Keys',
+      usbConnected: 'USB Controller',
+      drive: 'Drive',
+      strafe: 'Strafe',
+      primary: 'Action',
+      secondary: 'Reverse / Drop',
+      liftUp: 'Lift ↑',
+      liftDown: 'Lift ↓',
+      launch: 'Launch',
+      grab: 'Grab / Drop',
+      release: 'Release',
+      intake: 'Intake',
+      reverse: 'Reverse',
+      magnet: 'Magnet',
+      rod: 'Rod ↑/↓',
+    },
+    status: {
+      idle: 'Ready',
+      running: 'Running',
+      paused: 'Paused',
+      completed: 'Done',
+      error: 'Error',
+    },
+    toolkit: {
+      title: 'Field Setup Toolkit',
+      colorLabel: 'Color',
+      donePlacing: 'Done',
+      duplicate: 'Duplicate',
+      delete: 'Remove',
+      robotPose: 'Robot',
+      resetRobot: 'Reset Pose',
+      categories: {
+        pieces: 'Pieces',
+        obstacles: 'Obstacles',
+        floor: 'Floor & Lines',
+        goals: 'Goals',
+      },
+      elements: {
+        game_ball: 'Game Ball',
+        game_cube: 'Game Cube',
+        metal_cube: 'Metal Cube',
+        heavy_crate: 'Heavy Crate',
+        wall: 'Wall Barrier',
+        low_barrier: 'Low Curb',
+        line_straight: 'Line Straight',
+        line_curve: 'Line Curve 90°',
+        color_pad: 'Color Pad',
+        slip_zone: 'Slip Zone',
+        elevated_goal: 'Elevated Goal',
+        catapult_basket: 'Catapult Basket',
+      },
+    },
+    telemetry: {
+      time: 'Time',
+      dist: 'Dist',
+      color: 'Color',
+      line: 'Line',
+      cargo: 'Cargo',
+      holding: 'Holding',
+      lift: 'Lift',
+      catapult: 'Catapult',
+      ready: 'Ready',
+      reloading: 'Reloading',
+      scored: 'Scored',
+    },
+    camera: {
+      iso3d: '3D',
+      top: 'TOP',
+      follow: 'FOLLOW',
+      reset: 'RESET',
+      hint: 'Scroll to zoom • Drag empty space to tilt view',
+    },
+  },
+  editor: {
+    heading: 'Python Coding Workspace',
+    modeAuto: 'Autonomous',
+    modeTeleop: 'TeleOp',
+    pythonSimplifiedNote:
+      'Intentionally simplified from full Python to focus on robot logic and real-time step simulation.',
+    pythonInfoAria: 'About this Python environment',
+    loadStarter: 'Starter Code',
+    loadStarterTitle: 'Load starter script matching your current 3D CAD robot',
+    ftcJava: 'Java Code',
+    preflightPassMessage: 'Pre-Flight Ready — all commands match your mounted robot hardware.',
+    mountPartAction: 'Mount {part}',
+    clearConsole: 'Clear',
+    emptyConsole: 'Output from print() will appear here when you run your code.',
+    tabs: {
+      problems: 'Debug',
+      console: 'Console',
+    },
+    commands: {
+      title: 'Sample Commands',
+      clickHint: 'Click to insert into code',
+      hide: 'Hide',
+      show: 'Show',
+      allGroups: 'All Mounted',
+      insert: 'Insert',
+      inserted: 'Inserted',
+      copy: 'Copy snippet',
+    },
+    javaModal: {
+      title: 'Java Code Export',
+      subtitle: 'Auto-transpiled from your Python code and 3D CAD robot hardware',
+      copy: 'Copy Java',
+      copied: 'Copied',
+      download: 'Download .java',
+      close: 'Close',
+    },
+  },
 } as const;
 
 export type PartCardCopy = {
@@ -348,6 +490,9 @@ export type TranslationDictionary = {
   nav: {
     cad: string;
     arena: string;
+    sandbox: string;
+    practice: string;
+    soon: string;
     blocks: string;
     python: string;
   };
@@ -544,6 +689,144 @@ export type TranslationDictionary = {
       color: PartCardCopy;
       lineFollower: PartCardCopy;
       gps: PartCardCopy;
+    };
+  };
+  sandbox: {
+    title: string;
+    subtitle: string;
+    canvasAriaLabel: string;
+    placeHint: string;
+    rotateHint: string;
+    placement: {
+      stackReady: string;
+      blockedOverlap: string;
+      blockedRobot: string;
+      blockedMaxHeight: string;
+      blockedBounds: string;
+    };
+    controls: {
+      run: string;
+      pause: string;
+      resume: string;
+      step: string;
+      reset: string;
+      speed: string;
+      snapOn: string;
+      snapOff: string;
+      trailOn: string;
+      clearField: string;
+      gamepad: string;
+      teleopFocusHint: string;
+    };
+    gamepad: {
+      directMode: string;
+      teleopMode: string;
+      usbConnected: string;
+      drive: string;
+      strafe: string;
+      primary: string;
+      secondary: string;
+      liftUp: string;
+      liftDown: string;
+      launch: string;
+      grab: string;
+      release: string;
+      intake: string;
+      reverse: string;
+      magnet: string;
+      rod: string;
+    };
+    status: {
+      idle: string;
+      running: string;
+      paused: string;
+      completed: string;
+      error: string;
+    };
+    toolkit: {
+      title: string;
+      colorLabel: string;
+      donePlacing: string;
+      duplicate: string;
+      delete: string;
+      robotPose: string;
+      resetRobot: string;
+      categories: {
+        pieces: string;
+        obstacles: string;
+        floor: string;
+        goals: string;
+      };
+      elements: {
+        game_ball: string;
+        game_cube: string;
+        metal_cube: string;
+        heavy_crate: string;
+        wall: string;
+        low_barrier: string;
+        line_straight: string;
+        line_curve: string;
+        color_pad: string;
+        slip_zone: string;
+        elevated_goal: string;
+        catapult_basket: string;
+      };
+    };
+    telemetry: {
+      time: string;
+      dist: string;
+      color: string;
+      line: string;
+      cargo: string;
+      holding: string;
+      lift: string;
+      catapult: string;
+      ready: string;
+      reloading: string;
+      scored: string;
+    };
+    camera: {
+      iso3d: string;
+      top: string;
+      follow: string;
+      reset: string;
+      hint: string;
+    };
+  };
+  editor: {
+    heading: string;
+    modeAuto: string;
+    modeTeleop: string;
+    pythonSimplifiedNote: string;
+    pythonInfoAria: string;
+    loadStarter: string;
+    loadStarterTitle: string;
+    ftcJava: string;
+    preflightPassMessage: string;
+    mountPartAction: string;
+    clearConsole: string;
+    emptyConsole: string;
+    tabs: {
+      problems: string;
+      console: string;
+    };
+    commands: {
+      title: string;
+      clickHint: string;
+      hide: string;
+      show: string;
+      allGroups: string;
+      insert: string;
+      inserted: string;
+      copy: string;
+    };
+    javaModal: {
+      title: string;
+      subtitle: string;
+      copy: string;
+      copied: string;
+      download: string;
+      close: string;
     };
   };
 };
