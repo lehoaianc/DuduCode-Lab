@@ -136,20 +136,36 @@ export function PrecisionClawMesh({
   anchors,
   mountPosition,
   onLift = false,
+  clawClosed,
+  isHolding = false,
 }: {
   anchors: ChassisAnchors;
   mountPosition?: Vec3;
   onLift?: boolean;
+  clawClosed?: boolean;
+  isHolding?: boolean;
 }) {
   const leftFingerRef = useRef<THREE.Group>(null);
   const rightFingerRef = useRef<THREE.Group>(null);
   const pos: Vec3 = mountPosition ?? [0, anchors.frontY, anchors.frontZ];
   const jawY = onLift ? 0 : -0.02;
 
-  useFrame(({ clock }) => {
-    const pinch = Math.sin(clock.getElapsedTime() * 2.1) * 0.07;
-    if (leftFingerRef.current) leftFingerRef.current.rotation.y = 0.14 + pinch;
-    if (rightFingerRef.current) rightFingerRef.current.rotation.y = -0.14 - pinch;
+  useFrame(({ clock }, rawDelta) => {
+    if (clawClosed === undefined) {
+      const pinch = Math.sin(clock.getElapsedTime() * 2.1) * 0.07;
+      if (leftFingerRef.current) leftFingerRef.current.rotation.y = -0.16 + pinch;
+      if (rightFingerRef.current) rightFingerRef.current.rotation.y = 0.16 - pinch;
+      return;
+    }
+    const dt = Math.min(rawDelta, 0.05);
+    const target = !clawClosed ? -0.36 : isHolding ? -0.1 : 0.16;
+    const alpha = 1 - Math.exp(-dt * 12);
+    if (leftFingerRef.current) {
+      leftFingerRef.current.rotation.y += (target - leftFingerRef.current.rotation.y) * alpha;
+    }
+    if (rightFingerRef.current) {
+      rightFingerRef.current.rotation.y += (-target - rightFingerRef.current.rotation.y) * alpha;
+    }
   });
 
   return (
@@ -569,8 +585,8 @@ export function RollerIntakeMesh({
     );
   }
 
-  // Standalone elongated open-top ball bay + pushed-forward flat rubber-band drum
-  const drumPos: Vec3 = [0, 0.095, 0.6];
+  // Standalone elongated open-top 2-ball bay + pushed-forward flat rubber-band drum
+  const drumPos: Vec3 = [0, 0.11, 0.8];
 
   return (
     <group position={[0, anchors.frontY, anchors.frontZ]}>
@@ -581,13 +597,13 @@ export function RollerIntakeMesh({
             <meshStandardMaterial color={CAD_COLORS.silverMetal} roughness={0.28} metalness={0.78} />
           </RoundedBox>
 
-          {/* Taller standalone side containment wall keeping collected balls inside bay */}
+          {/* Taller standalone side containment wall keeping 2 full-size balls inside bay */}
           <RoundedBox
-            args={[0.05, 0.195, 0.54]}
+            args={[0.05, 0.195, 0.74]}
             radius={0.022}
             smoothness={3}
-            position={[0, -0.075, 0.29]}
-            rotation={[0.2, 0, 0]}
+            position={[0, -0.075, 0.39]}
+            rotation={[0.16, 0, 0]}
             castShadow
           >
             <meshPhysicalMaterial
@@ -600,11 +616,11 @@ export function RollerIntakeMesh({
             />
           </RoundedBox>
           <RoundedBox
-            args={[0.054, 0.028, 0.5]}
+            args={[0.054, 0.028, 0.7]}
             radius={0.008}
             smoothness={2}
-            position={[0, 0.026, 0.27]}
-            rotation={[0.2, 0, 0]}
+            position={[0, 0.026, 0.37]}
+            rotation={[0.16, 0, 0]}
             castShadow
           >
             <meshStandardMaterial color={CAD_COLORS.sunnyYellow} roughness={0.34} />
@@ -615,7 +631,7 @@ export function RollerIntakeMesh({
             args={[0.048, 0.24, 0.084]}
             radius={0.014}
             smoothness={2}
-            position={[0, 0.032, 0.515]}
+            position={[0, 0.04, 0.715]}
             rotation={[0.93, 0, 0]}
             castShadow
           >
@@ -635,7 +651,7 @@ export function RollerIntakeMesh({
       ))}
 
       {/* Right-side compact cylindrical gearmotor + sunny-yellow drive belt running up-forward to drum */}
-      <group position={[armX + 0.052, -0.03, 0.42]}>
+      <group position={[armX + 0.052, -0.025, 0.62]}>
         <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
           <cylinderGeometry args={[0.046, 0.046, 0.1, 16]} />
           <meshStandardMaterial color={CAD_COLORS.anodizedSlate} roughness={0.4} metalness={0.5} />
@@ -655,11 +671,11 @@ export function RollerIntakeMesh({
       {/* Sloped lower intake ramp & brushed ground scoop lip with ball-sized throat gap */}
       <group>
         <RoundedBox
-          args={[channelW - 0.04, 0.024, 0.56]}
+          args={[channelW - 0.04, 0.024, 0.76]}
           radius={0.008}
           smoothness={2}
-          position={[0, -0.14, 0.29]}
-          rotation={[0.32, 0, 0]}
+          position={[0, -0.14, 0.39]}
+          rotation={[0.25, 0, 0]}
           castShadow
           receiveShadow
         >
@@ -669,7 +685,7 @@ export function RollerIntakeMesh({
           args={[channelW - 0.03, 0.018, 0.09]}
           radius={0.006}
           smoothness={2}
-          position={[0, -0.236, 0.59]}
+          position={[0, -0.236, 0.79]}
           rotation={[0.14, 0, 0]}
           castShadow
         >
@@ -774,26 +790,48 @@ export function DozerPlowMesh({ anchors }: { anchors: ChassisAnchors }) {
           <meshStandardMaterial color={CAD_COLORS.silverMetal} roughness={0.28} metalness={0.78} envMapIntensity={1.0} />
         </RoundedBox>
 
-        {([-1, 1] as const).map((side) => (
-          <RoundedBox
-            key={side}
-            args={[0.07, 0.28, 0.22]}
-            radius={0.02}
-            smoothness={3}
-            position={[side * (bladeWidth / 2 - 0.02), 0.01, 0.16]}
-            rotation={[0, -side * 0.35, 0]}
-            castShadow
-          >
-            <meshPhysicalMaterial
-              color={CAD_COLORS.manipulatorOrange}
-              roughness={0.28}
-              metalness={0.04}
-              clearcoat={0.35}
-              clearcoatRoughness={0.25}
-              envMapIntensity={0.85}
-            />
-          </RoundedBox>
-        ))}
+        {([-1, 1] as const).map((side) => {
+          const wingX = side * (bladeWidth / 2 - 0.035);
+          return (
+            <group key={side} position={[wingX, 0, 0.38]}>
+              <RoundedBox
+                args={[0.07, 0.28, 0.56]}
+                radius={0.02}
+                smoothness={3}
+                position={[0, 0.01, 0]}
+                castShadow
+                receiveShadow
+              >
+                <meshPhysicalMaterial
+                  color={CAD_COLORS.manipulatorOrange}
+                  roughness={0.28}
+                  metalness={0.04}
+                  clearcoat={0.35}
+                  clearcoatRoughness={0.25}
+                  envMapIntensity={0.85}
+                />
+              </RoundedBox>
+              <RoundedBox
+                args={[0.074, 0.048, 0.54]}
+                radius={0.014}
+                smoothness={2}
+                position={[0, 0.15, 0]}
+                castShadow
+              >
+                <meshStandardMaterial color={CAD_COLORS.sunnyYellow} roughness={0.34} />
+              </RoundedBox>
+              <RoundedBox
+                args={[0.078, 0.046, 0.56]}
+                radius={0.014}
+                smoothness={2}
+                position={[0, -0.12, 0]}
+                castShadow
+              >
+                <meshStandardMaterial color={CAD_COLORS.silverMetal} roughness={0.28} metalness={0.78} envMapIntensity={1.0} />
+              </RoundedBox>
+            </group>
+          );
+        })}
       </group>
     </group>
   );
@@ -936,26 +974,37 @@ export function MagneticPickerMesh({
   anchors,
   mountPosition,
   onLift = false,
+  magnetLowered,
+  magnetActive,
 }: {
   anchors: ChassisAnchors;
   mountPosition?: Vec3;
   onLift?: boolean;
+  magnetLowered?: boolean;
+  magnetActive?: boolean;
 }) {
   const pulseRingRef = useRef<THREE.MeshStandardMaterial>(null);
 
   useFrame(({ clock }) => {
     if (pulseRingRef.current) {
-      pulseRingRef.current.emissiveIntensity =
-        0.5 + Math.sin(clock.getElapsedTime() * 3.2) * 0.25;
+      if (magnetActive === undefined) {
+        pulseRingRef.current.emissiveIntensity =
+          0.5 + Math.sin(clock.getElapsedTime() * 3.2) * 0.25;
+      } else if (magnetActive) {
+        pulseRingRef.current.emissiveIntensity =
+          1.15 + Math.sin(clock.getElapsedTime() * 5.0) * 0.35;
+      } else {
+        pulseRingRef.current.emissiveIntensity = 0.12;
+      }
     }
   });
 
   if (onLift && mountPosition) {
     // Paired with Linear Slide Lift: mount crane boom + drop rod directly onto carriage
     // using twin side gooseneck risers so the centered Color Sensor & Lift tower never clip.
-    const boomLocalY = 0.34;
+    const boomLocalY = 0.56;
     const boomTipLocalZ = 0.38;
-    const discLocalY = 0.12; // worldY = 0.35 (generous underside clearance above y=0 mat)
+    const discLocalY = magnetLowered ? 0.262 : 0.42;
 
     return (
       <group position={[mountPosition[0], mountPosition[1], mountPosition[2]]}>
@@ -1014,10 +1063,10 @@ export function MagneticPickerMesh({
   // Standalone Gantry Crane mounted solidly onto the front-top chassis deck/lip
   const topY = anchors.chassisY + anchors.bodyH / 2;
   const mastZ = anchors.frontZ - 0.03;
-  const mastHeight = 0.38;
+  const mastHeight = 0.42;
   const boomTipLocalZ = 0.48;
-  const restWorldDiscY = 0.44;
-  const discLocalY = restWorldDiscY - topY; // bottom face sits around worldY = 0.39 (cube fits cleanly below)
+  const restWorldDiscY = magnetLowered ? 0.492 : 0.69;
+  const discLocalY = restWorldDiscY - topY;
 
   return (
     <group position={[0, topY, mastZ]}>
@@ -1123,16 +1172,18 @@ export function MagneticPickerMesh({
 
 // ── CATAPULT LAUNCHER (3 BLACK RUBBER ROLLER STATIONS + STEEP REAR DROP CHUTE)
 
-const CATAPULT_POCKET_DIVIDERS = [-0.1, 0.1] as const;
+const CATAPULT_POCKET_DIVIDERS = [0] as const;
 
 export function CatapultLauncherMesh({
   anchors,
   isPreview = false,
   intakeDirection = 1,
+  catapultReady,
 }: {
   anchors: ChassisAnchors;
   isPreview?: boolean;
   intakeDirection?: 1 | -1 | 0;
+  catapultReady?: boolean;
 }) {
   const armRef = useRef<THREE.Group>(null);
   const profile = getCatapultProfile(anchors);
@@ -1157,13 +1208,13 @@ export function CatapultLauncherMesh({
     transferStations,
   } = profile;
 
-  const towerX = 0.415;
+  const basketW = Math.max(0.92, Math.min(1.0, anchors.bodyW * 0.82));
+  const armX = basketW / 2 + 0.025;
+  const towerX = Math.max(0.415, armX + 0.055);
   const towerZ = (crestFrontZ + crestRearZ) / 2;
   const pivotY = 0.71;
   const pivotZ = towerZ + 0.04;
   const scoopLocalY = scoopY - topY;
-  const basketW = Math.min(0.64, anchors.bodyW * 0.56);
-  const armX = basketW / 2 + 0.025;
 
   // Segment 1: Gentle ~29-31 deg upward ramp (short stub in thumbnail, full length in live CAD)
   const previewFraction = 0.44;
@@ -1204,10 +1255,17 @@ export function CatapultLauncherMesh({
   void normalY;
   void normalZ;
 
-  useFrame(({ clock }) => {
-    if (armRef.current) {
+  useFrame(({ clock }, rawDelta) => {
+    if (!armRef.current) return;
+    if (catapultReady === undefined) {
       armRef.current.rotation.x = cockedAngle + Math.sin(clock.getElapsedTime() * 1.35) * 0.022;
+      return;
     }
+    const dt = Math.min(rawDelta, 0.05);
+    const target = catapultReady ? cockedAngle : cockedAngle + 0.95;
+    const speed = catapultReady ? 8 : 18;
+    const alpha = 1 - Math.exp(-dt * speed);
+    armRef.current.rotation.x += (target - armRef.current.rotation.x) * alpha;
   });
 
   return (
@@ -1585,9 +1643,16 @@ export function CatapultLauncherMesh({
 
 // ── LINEAR SLIDE LIFT (FRONT-BULKHEAD TOWER + LEVEL 0 GROUND-PICKUP) ────────
 
-export function LinearSlideLiftMesh({ anchors }: { anchors: ChassisAnchors }) {
+export function LinearSlideLiftMesh({
+  anchors,
+  liftOffsetY = 0,
+}: {
+  anchors: ChassisAnchors;
+  liftOffsetY?: number;
+}) {
   const topY = anchors.chassisY + anchors.bodyH / 2;
   const carriagePos = getLiftCarriageMount(anchors);
+  const activeCarriageY = carriagePos[1] + liftOffsetY;
   const railZ = anchors.frontZ + 0.03;
   const railBottomY = 0.15;
   const railTopY = topY + 0.74;
@@ -1684,8 +1749,8 @@ export function LinearSlideLiftMesh({ anchors }: { anchors: ChassisAnchors }) {
       </mesh>
 
       {/* Tension cord running down to carriage */}
-      <mesh position={[0, (carriagePos[1] + railTopY + 0.05) / 2, railZ + 0.048]}>
-        <cylinderGeometry args={[0.006, 0.006, railTopY - carriagePos[1], 8]} />
+      <mesh position={[0, (activeCarriageY + railTopY + 0.05) / 2, railZ + 0.048]}>
+        <cylinderGeometry args={[0.006, 0.006, Math.max(0.04, railTopY - activeCarriageY), 8]} />
         <meshStandardMaterial color={CAD_COLORS.chassisWhite} roughness={0.4} />
       </mesh>
 
@@ -1701,8 +1766,8 @@ export function LinearSlideLiftMesh({ anchors }: { anchors: ChassisAnchors }) {
         </mesh>
       </group>
 
-      {/* Clearcoat orange front sliding carriage plate positioned at Level 0 (ground pickup height) */}
-      <group position={[carriagePos[0], carriagePos[1], carriagePos[2] - 0.045]}>
+      {/* Clearcoat orange front sliding carriage plate positioned at active lift level */}
+      <group position={[carriagePos[0], activeCarriageY, carriagePos[2] - 0.045]}>
         <RoundedBox args={[0.42, 0.16, 0.055]} radius={0.018} smoothness={3} castShadow>
           <meshPhysicalMaterial
             color={CAD_COLORS.manipulatorOrange}

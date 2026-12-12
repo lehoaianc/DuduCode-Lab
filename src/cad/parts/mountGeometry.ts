@@ -182,6 +182,16 @@ export function getLiftCarriageMount(anchors: ChassisAnchors): Vec3 {
   return [0, 0.23, anchors.frontZ + 0.1];
 }
 
+/**
+ * Full vertical slide travel in CAD units from Level 0 (0.23) up to the top
+ * of the extrusion rails right beneath the top pulley cap at Level 2 (30 cm).
+ */
+export function getLiftOffsetCad(anchors: ChassisAnchors, liftVisualCm: number): number {
+  const topY = anchors.chassisY + anchors.bodyH / 2;
+  const maxTravel = topY + 0.58 - 0.23;
+  return (Math.max(0, Math.min(30, liftVisualCm)) / 30) * maxTravel;
+}
+
 export interface DistanceSensorMount {
   readonly position: Vec3;
   readonly mastHeight: number;

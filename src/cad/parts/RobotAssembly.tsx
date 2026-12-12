@@ -1,12 +1,15 @@
 import { useEffect, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type * as THREE from 'three';
+import type { RobotConfig } from '../../engine';
 import { useRobotStore } from '../../store/robotStore';
 import { useStudioStore } from '../../store/studioStore';
 import {
   CHASSIS_ANCHORS,
   computeDistanceSensorMount,
   getLiftCarriageMount,
+  getLiftOffsetCad,
+  type Vec3,
 } from './mountGeometry';
 import { SnapInGroup } from './SnapInGroup';
 import {
@@ -93,16 +96,45 @@ function VisualPulseRing() {
   );
 }
 
-export function RobotAssembly() {
-  const config = useRobotStore((s) => s.config);
+export interface ArenaRobotLiveState {
+  readonly speedMps: number;
+  readonly intakeActive: boolean;
+  readonly clawClosed: boolean;
+  readonly isHolding?: boolean;
+  readonly magnetLowered: boolean;
+  readonly magnetActive: boolean;
+  readonly catapultReady: boolean;
+  readonly cargoMoving?: boolean;
+  readonly liftVisualCm: number;
+}
+
+export interface RobotAssemblyProps {
+  readonly configOverride?: RobotConfig;
+  readonly liveState?: ArenaRobotLiveState;
+  readonly disableIdleBreath?: boolean;
+  readonly disablePulseRing?: boolean;
+  readonly disableSnap?: boolean;
+}
+
+export function RobotAssembly({
+  configOverride,
+  liveState,
+  disableIdleBreath = false,
+  disablePulseRing = false,
+  disableSnap = false,
+}: RobotAssemblyProps = {}) {
+  const storeConfig = useRobotStore((s) => s.config);
   const slotVersions = useRobotStore((s) => s.slotVersions);
+  const config = configOverride ?? storeConfig;
   const anchors = CHASSIS_ANCHORS[config.chassis];
 
   const upperBodyRef = useRef<THREE.Group>(null);
 
   useFrame(({ clock }) => {
     if (upperBodyRef.current) {
-      upperBodyRef.current.position.y = Math.sin(clock.getElapsedTime() * 1.8) * 0.0025;
+      upperBodyRef.current.position.y = disableIdleBreath
+        ? 0
+        : Math.sin(clock.getElapsedTime() * 1.8) * 0.0025;
     }
   });
 
@@ -110,22 +142,39 @@ export function RobotAssembly() {
   const isLiftCoupled =
     config.topTool === 'linear_slide_lift' &&
     (config.frontTool === 'servo_claw' || config.frontTool === 'magnetic_picker');
-  const liftCarriagePos = isLiftCoupled ? getLiftCarriageMount(anchors) : undefined;
+  const liftOffsetY = liveState ? getLiftOffsetCad(anchors, liveState.liftVisualCm) : 0;
+  const baseCarriagePos = isLiftCoupled ? getLiftCarriageMount(anchors) : undefined;
+  const liftCarriagePos: Vec3 | undefined = baseCarriagePos
+    ? [baseCarriagePos[0], baseCarriagePos[1] + liftOffsetY, baseCarriagePos[2]]
+    : undefined;
   const distanceMount = computeDistanceSensorMount(anchors, config.frontTool, config.topTool);
+
+  const drivetrainTrigger = disableSnap ? 0 : slotVersions.drivetrain;
+  const chassisTrigger = disableSnap ? 0 : slotVersions.chassis;
+  const manipulatorTrigger = disableSnap ? 0 : slotVersions.manipulator;
+  const sensorTrigger = disableSnap ? 0 : slotVersions.sensor;
 
   return (
     <group>
       {/* Grounded Drivetrain — exact flush contact at y = 0.000 */}
-      <SnapInGroup triggerKey={slotVersions.drivetrain}>
-        {config.drivetrain === 'grip' && <GripWheelsMesh anchors={anchors} />}
-        {config.drivetrain === 'omni' && <OmniWheelsMesh anchors={anchors} />}
-        {config.drivetrain === 'mecanum' && <MecanumWheelsMesh anchors={anchors} />}
-        {config.drivetrain === 'treads' && <TankTreadsMesh anchors={anchors} />}
+      <SnapInGroup triggerKey={drivetrainTrigger}>
+        {config.drivetrain === 'grip' && (
+          <GripWheelsMesh anchors={anchors} wheelSpeedMps={liveState?.speedMps} />
+        )}
+        {config.drivetrain === 'omni' && (
+          <OmniWheelsMesh anchors={anchors} wheelSpeedMps={liveState?.speedMps} />
+        )}
+        {config.drivetrain === 'mecanum' && (
+          <MecanumWheelsMesh anchors={anchors} wheelSpeedMps={liveState?.speedMps} />
+        )}
+        {config.drivetrain === 'treads' && (
+          <TankTreadsMesh anchors={anchors} wheelSpeedMps={liveState?.speedMps} />
+        )}
       </SnapInGroup>
 
       {/* Gently breathing upper body: Chassis + Manipulators + Sensors */}
       <group ref={upperBodyRef}>
-        <SnapInGroup triggerKey={slotVersions.chassis}>
+        <SnapInGroup triggerKey={chassisTrigger}>
           {config.chassis === 'scout' && (
             <ScoutFrameMesh
               anchors={anchors}
@@ -156,15 +205,21 @@ export function RobotAssembly() {
           )}
         </SnapInGroup>
 
-        <SnapInGroup triggerKey={slotVersions.manipulator}>
+        <SnapInGroup triggerKey={manipulatorTrigger}>
           {config.frontTool === 'roller_intake' && (
-            <RollerIntakeMesh anchors={anchors} topTool={config.topTool} />
+            <RollerIntakeMesh
+              anchors={anchors}
+              topTool={config.topTool}
+              intakeDirection={liveState ? (liveState.intakeActive ? 1 : 0) : 1}
+            />
           )}
           {config.frontTool === 'servo_claw' && (
             <PrecisionClawMesh
               anchors={anchors}
               mountPosition={liftCarriagePos}
               onLift={isLiftCoupled}
+              clawClosed={liveState?.clawClosed}
+              isHolding={liveState?.isHolding}
             />
           )}
           {config.frontTool === 'magnetic_picker' && (
@@ -172,19 +227,27 @@ export function RobotAssembly() {
               anchors={anchors}
               mountPosition={liftCarriagePos}
               onLift={isLiftCoupled}
+              magnetLowered={liveState?.magnetLowered}
+              magnetActive={liveState?.magnetActive}
             />
           )}
           {config.frontTool === 'pusher_plow' && <DozerPlowMesh anchors={anchors} />}
 
           {config.topTool === 'catapult_launcher' && (
-            <CatapultLauncherMesh anchors={anchors} />
+            <CatapultLauncherMesh
+              anchors={anchors}
+              intakeDirection={
+                liveState ? (liveState.intakeActive || liveState.cargoMoving ? 1 : 0) : 1
+              }
+              catapultReady={liveState?.catapultReady}
+            />
           )}
           {config.topTool === 'linear_slide_lift' && (
-            <LinearSlideLiftMesh anchors={anchors} />
+            <LinearSlideLiftMesh anchors={anchors} liftOffsetY={liftOffsetY} />
           )}
         </SnapInGroup>
 
-        <SnapInGroup triggerKey={slotVersions.sensor}>
+        <SnapInGroup triggerKey={sensorTrigger}>
           {config.sensors.distance && (
             <UltrasonicSensorMesh
               anchors={anchors}
@@ -208,7 +271,7 @@ export function RobotAssembly() {
       </group>
 
       {/* Visual-First floor ripple pulse on part change */}
-      <VisualPulseRing />
+      {!disablePulseRing && <VisualPulseRing />}
     </group>
   );
 }

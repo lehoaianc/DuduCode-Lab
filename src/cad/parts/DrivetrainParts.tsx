@@ -77,7 +77,13 @@ function GripWheelUnit({
   );
 }
 
-export function GripWheelsMesh({ anchors }: { anchors: ChassisAnchors }) {
+export function GripWheelsMesh({
+  anchors,
+  wheelSpeedMps,
+}: {
+  anchors: ChassisAnchors;
+  wheelSpeedMps?: number;
+}) {
   const wheelRefs = useRef<(THREE.Group | null)[]>([]);
   const wheelPositions: readonly { pos: [number, number, number]; side: -1 | 1 }[] = [
     { pos: [-anchors.wheelX, 0.32, anchors.wheelZ], side: -1 },
@@ -88,8 +94,15 @@ export function GripWheelsMesh({ anchors }: { anchors: ChassisAnchors }) {
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
+    const rate =
+      wheelSpeedMps === undefined
+        ? 0.55
+        : Math.abs(wheelSpeedMps) < 0.01
+          ? 0
+          : wheelSpeedMps * 8.5;
+    if (rate === 0) return;
     for (const wheel of wheelRefs.current) {
-      if (wheel) wheel.rotation.x += dt * 0.55;
+      if (wheel) wheel.rotation.x += dt * rate;
     }
   });
 
@@ -179,7 +192,13 @@ function MecanumWheelUnit({
   );
 }
 
-export function MecanumWheelsMesh({ anchors }: { anchors: ChassisAnchors }) {
+export function MecanumWheelsMesh({
+  anchors,
+  wheelSpeedMps,
+}: {
+  anchors: ChassisAnchors;
+  wheelSpeedMps?: number;
+}) {
   const wheelRefs = useRef<(THREE.Group | null)[]>([]);
   const wheelConfigs: readonly {
     pos: [number, number, number];
@@ -194,8 +213,15 @@ export function MecanumWheelsMesh({ anchors }: { anchors: ChassisAnchors }) {
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
+    const rate =
+      wheelSpeedMps === undefined
+        ? 0.45
+        : Math.abs(wheelSpeedMps) < 0.01
+          ? 0
+          : wheelSpeedMps * 8.5;
+    if (rate === 0) return;
     for (const wheel of wheelRefs.current) {
-      if (wheel) wheel.rotation.x += dt * 0.45;
+      if (wheel) wheel.rotation.x += dt * rate;
     }
   });
 
@@ -218,7 +244,13 @@ export function MecanumWheelsMesh({ anchors }: { anchors: ChassisAnchors }) {
 
 const ROAD_WHEEL_FACTORS = [-0.28, 0, 0.28] as const;
 
-export function TankTreadsMesh({ anchors }: { anchors: ChassisAnchors }) {
+export function TankTreadsMesh({
+  anchors,
+  wheelSpeedMps,
+}: {
+  anchors: ChassisAnchors;
+  wheelSpeedMps?: number;
+}) {
   const sprocketRefs = useRef<(THREE.Group | null)[]>([]);
   const trackLength = anchors.trackLength;
   const endOffsetZ = trackLength / 2 - 0.22;
@@ -230,8 +262,15 @@ export function TankTreadsMesh({ anchors }: { anchors: ChassisAnchors }) {
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
+    const rate =
+      wheelSpeedMps === undefined
+        ? 0.6
+        : Math.abs(wheelSpeedMps) < 0.01
+          ? 0
+          : wheelSpeedMps * 8.5;
+    if (rate === 0) return;
     for (const sp of sprocketRefs.current) {
-      if (sp) sp.rotation.x += dt * 0.6;
+      if (sp) sp.rotation.x += dt * rate;
     }
   });
 
@@ -555,7 +594,13 @@ function OmniWheelUnit({
   );
 }
 
-export function OmniWheelsMesh({ anchors }: { anchors: ChassisAnchors }) {
+export function OmniWheelsMesh({
+  anchors,
+  wheelSpeedMps,
+}: {
+  anchors: ChassisAnchors;
+  wheelSpeedMps?: number;
+}) {
   const wheelRefs = useRef<(THREE.Group | null)[]>([]);
   const wheelPositions: readonly { pos: [number, number, number]; side: -1 | 1 }[] = [
     { pos: [-anchors.wheelX, 0.32, anchors.wheelZ], side: -1 },
@@ -566,8 +611,15 @@ export function OmniWheelsMesh({ anchors }: { anchors: ChassisAnchors }) {
 
   useFrame((_, rawDelta) => {
     const dt = Math.min(rawDelta, 0.05);
+    const rate =
+      wheelSpeedMps === undefined
+        ? 0.65
+        : Math.abs(wheelSpeedMps) < 0.01
+          ? 0
+          : wheelSpeedMps * 8.5;
+    if (rate === 0) return;
     for (const wheel of wheelRefs.current) {
-      if (wheel) wheel.rotation.x += dt * 0.65;
+      if (wheel) wheel.rotation.x += dt * rate;
     }
   });
 

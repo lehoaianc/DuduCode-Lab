@@ -16,6 +16,8 @@ export { PartSelectorPanel } from './PartSelectorPanel';
 export { RobotSummaryStrip } from './RobotSummaryStrip';
 export { PartIcon } from './PartIcon';
 export { PartPreview3D, PART_PREVIEW_TRANSFORMS } from './PartPreview3D';
+export { RobotAssembly, type ArenaRobotLiveState } from './parts/RobotAssembly';
+export { isWebGLAvailable } from './webglSupport';
 export {
   CHASSIS_ANCHORS,
   CAD_COLORS,

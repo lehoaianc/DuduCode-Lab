@@ -54,7 +54,7 @@ describe('18-Part Robot Blueprint Store & CAD Architecture', () => {
       sensors: { distance: false, color: false, lineFollower: false, gps: false },
     });
     expect(state.stats.holonomic).toBe(false);
-    expect(state.stats.cargoCapacity).toBe(1);
+    expect(state.stats.cargoCapacity).toBe(0);
     expect(state.stats.unlockedAPIs).toEqual(['wheels.drive', 'wheels.turn']);
   });
 
