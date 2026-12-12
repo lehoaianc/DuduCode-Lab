@@ -4,6 +4,7 @@ import { DEFAULT_EDITOR_MODE, type EditorMode } from '../editor';
 import { DEFAULT_AUDIO_PREFERENCES } from '../utils';
 
 export type StudioWorkspace = 'cad' | 'arena';
+export type ArenaRoomMode = 'sandbox' | 'practice';
 export type CodeEditorTheme = 'dark' | 'light';
 
 export const CODE_THEME_STORAGE_KEY = 'duducode-lab:code-theme:v1';
@@ -32,6 +33,7 @@ export interface StudioState {
   soundEnabled: boolean;
   visualFirstMode: boolean;
   activeWorkspace: StudioWorkspace;
+  arenaMode: ArenaRoomMode;
   editorMode: EditorMode;
   codeTheme: CodeEditorTheme;
   visualCueSeq: number;
@@ -41,6 +43,7 @@ export interface StudioState {
   toggleSound: () => void;
   toggleVisualFirstMode: () => void;
   setActiveWorkspace: (workspace: StudioWorkspace) => void;
+  setArenaMode: (mode: ArenaRoomMode) => void;
   setEditorMode: (mode: EditorMode) => void;
   toggleCodeTheme: () => void;
   emitVisualCue: (color?: string) => void;
@@ -51,6 +54,7 @@ export const useStudioStore = create<StudioState>((set) => ({
   soundEnabled: DEFAULT_AUDIO_PREFERENCES.soundEnabled,
   visualFirstMode: DEFAULT_AUDIO_PREFERENCES.visualFirstMode,
   activeWorkspace: 'cad',
+  arenaMode: 'sandbox',
   editorMode: DEFAULT_EDITOR_MODE,
   codeTheme: readInitialCodeTheme(),
   visualCueSeq: 0,
@@ -62,6 +66,7 @@ export const useStudioStore = create<StudioState>((set) => ({
   toggleVisualFirstMode: () =>
     set((state) => ({ visualFirstMode: !state.visualFirstMode })),
   setActiveWorkspace: (activeWorkspace) => set({ activeWorkspace }),
+  setArenaMode: (arenaMode) => set({ arenaMode }),
   setEditorMode: (editorMode) => set({ editorMode }),
   toggleCodeTheme: () =>
     set((state) => {

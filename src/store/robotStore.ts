@@ -1,11 +1,15 @@
-import { create } from 'zustand';
+import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import {
-  CATEGORY_COLORS,
+  CHASSIS_IDS,
+  DRIVETRAIN_IDS,
+  FRONT_TOOL_IDS,
+  TOP_TOOL_IDS,
   computeRobotStats,
   DEFAULT_ROBOT_CONFIG,
   PART_SLOTS,
   resolveFrontToolSelection,
   resolveTopToolSelection,
+  validateManipulatorPairing,
   type ChassisId,
   type DrivetrainId,
   type FrontToolId,
@@ -15,9 +19,70 @@ import {
   type RobotStats,
   type SensorId,
   type TopToolId,
-} from '../engine';
+} from '../engine/robotCatalog';
+import { CATEGORY_COLORS } from '../engine/types';
 import { playSynthCue } from '../utils/audioCue';
 import { useStudioStore } from './studioStore';
+
+const ROBOT_CONFIG_STORAGE_KEY = 'duducode.robotConfig.v1';
+
+function loadInitialRobotConfig(): RobotConfig {
+  if (typeof window === 'undefined') {
+    return {
+      ...DEFAULT_ROBOT_CONFIG,
+      sensors: { ...DEFAULT_ROBOT_CONFIG.sensors },
+    };
+  }
+  try {
+    const raw = window.localStorage.getItem(ROBOT_CONFIG_STORAGE_KEY);
+    if (!raw) {
+      return {
+        ...DEFAULT_ROBOT_CONFIG,
+        sensors: { ...DEFAULT_ROBOT_CONFIG.sensors },
+      };
+    }
+    const parsed = JSON.parse(raw) as Partial<RobotConfig>;
+    const chassis = CHASSIS_IDS.includes(parsed.chassis as ChassisId)
+      ? (parsed.chassis as ChassisId)
+      : DEFAULT_ROBOT_CONFIG.chassis;
+    const drivetrain = DRIVETRAIN_IDS.includes(parsed.drivetrain as DrivetrainId)
+      ? (parsed.drivetrain as DrivetrainId)
+      : DEFAULT_ROBOT_CONFIG.drivetrain;
+    const frontTool =
+      parsed.frontTool === 'none' || FRONT_TOOL_IDS.includes(parsed.frontTool as FrontToolId)
+        ? (parsed.frontTool as FrontToolId | 'none')
+        : DEFAULT_ROBOT_CONFIG.frontTool;
+    const topTool =
+      parsed.topTool === 'none' || TOP_TOOL_IDS.includes(parsed.topTool as TopToolId)
+        ? (parsed.topTool as TopToolId | 'none')
+        : DEFAULT_ROBOT_CONFIG.topTool;
+    const sensors = {
+      distance: Boolean(parsed.sensors?.distance),
+      color: Boolean(parsed.sensors?.color),
+      lineFollower: Boolean(parsed.sensors?.lineFollower),
+      gps: Boolean(parsed.sensors?.gps),
+    };
+    const candidate: RobotConfig = { chassis, drivetrain, frontTool, topTool, sensors };
+    if (!validateManipulatorPairing(candidate).valid) {
+      return { ...candidate, topTool: 'none' };
+    }
+    return candidate;
+  } catch {
+    return {
+      ...DEFAULT_ROBOT_CONFIG,
+      sensors: { ...DEFAULT_ROBOT_CONFIG.sensors },
+    };
+  }
+}
+
+function saveRobotConfig(config: RobotConfig): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ROBOT_CONFIG_STORAGE_KEY, JSON.stringify(config));
+  } catch {
+    // Ignore storage quota or private-mode failures
+  }
+}
 
 export const BASE_CAD_CONFIG: RobotConfig = DEFAULT_ROBOT_CONFIG;
 
@@ -81,9 +146,15 @@ export interface RobotState {
   resetBuild: () => void;
 }
 
-export const useRobotStore = create<RobotState>((set, get) => ({
-  config: DEFAULT_ROBOT_CONFIG,
-  stats: computeRobotStats(DEFAULT_ROBOT_CONFIG),
+const globalStoreHost = globalThis as typeof globalThis & {
+  __duducodeRobotStore__?: UseBoundStore<StoreApi<RobotState>>;
+};
+
+function createRobotStore(): UseBoundStore<StoreApi<RobotState>> {
+  const initialConfig = loadInitialRobotConfig();
+  return create<RobotState>((set, get) => ({
+  config: initialConfig,
+  stats: computeRobotStats(initialConfig),
   slotVersions: { chassis: 0, drivetrain: 0, manipulator: 0, sensor: 0 },
   lastSnapEvent: null,
   pairingNotice: null,
@@ -108,6 +179,7 @@ export const useRobotStore = create<RobotState>((set, get) => ({
         partId: id,
       },
     });
+    saveRobotConfig(nextConfig);
     triggerHardwareFeedback('snap', SLOT_COLORS.chassis);
   },
 
@@ -131,6 +203,7 @@ export const useRobotStore = create<RobotState>((set, get) => ({
         partId: id,
       },
     });
+    saveRobotConfig(nextConfig);
     triggerHardwareFeedback('snap', SLOT_COLORS.drivetrain);
   },
 
@@ -163,6 +236,7 @@ export const useRobotStore = create<RobotState>((set, get) => ({
           }
         : null,
     });
+    saveRobotConfig(nextConfig);
     triggerHardwareFeedback('snap', SLOT_COLORS.manipulator);
   },
 
@@ -195,6 +269,7 @@ export const useRobotStore = create<RobotState>((set, get) => ({
           }
         : null,
     });
+    saveRobotConfig(nextConfig);
     triggerHardwareFeedback('snap', SLOT_COLORS.manipulator);
   },
 
@@ -224,6 +299,7 @@ export const useRobotStore = create<RobotState>((set, get) => ({
         partId: nextEnabled ? id : null,
       },
     });
+    saveRobotConfig(nextConfig);
     triggerHardwareFeedback('snap', SLOT_COLORS.sensor);
   },
 
@@ -278,7 +354,13 @@ export const useRobotStore = create<RobotState>((set, get) => ({
         partId: null,
       },
     });
+    saveRobotConfig(nextConfig);
 
     triggerHardwareFeedback('preset', accentColor);
   },
 }));
+}
+
+export const useRobotStore: UseBoundStore<StoreApi<RobotState>> =
+  globalStoreHost.__duducodeRobotStore__ ??
+  (globalStoreHost.__duducodeRobotStore__ = createRobotStore());
