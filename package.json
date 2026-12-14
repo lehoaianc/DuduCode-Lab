@@ -1,8 +1,8 @@
 {
   "name": "duducode-lab",
   "private": true,
-  "version": "0.1.0",
-  "description": "Browser-based 3D-to-2D STEM Robotics & Python Learning platform for students aged 10-15.",
+  "version": "1.0.0",
+  "description": "In-browser 3D CAD, physics simulation lab, and Python-to-FTC Java robotics studio.",
   "type": "module",
   "scripts": {
     "dev": "vite",
