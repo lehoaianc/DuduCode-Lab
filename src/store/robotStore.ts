@@ -142,6 +142,7 @@ export interface RobotState {
   setFrontTool: (id: FrontToolId | 'none') => void;
   setTopTool: (id: TopToolId | 'none') => void;
   toggleSensor: (id: SensorId) => void;
+  applyConfig: (config: RobotConfig) => void;
   clearPairingNotice: () => void;
   resetBuild: () => void;
 }
@@ -304,6 +305,78 @@ function createRobotStore(): UseBoundStore<StoreApi<RobotState>> {
   },
 
   clearPairingNotice: () => set({ pairingNotice: null }),
+
+  applyConfig: (incoming) => {
+    const state = get();
+    const chassis = CHASSIS_IDS.includes(incoming.chassis)
+      ? incoming.chassis
+      : DEFAULT_ROBOT_CONFIG.chassis;
+    const drivetrain = DRIVETRAIN_IDS.includes(incoming.drivetrain)
+      ? incoming.drivetrain
+      : DEFAULT_ROBOT_CONFIG.drivetrain;
+    const frontTool =
+      incoming.frontTool === 'none' || FRONT_TOOL_IDS.includes(incoming.frontTool)
+        ? incoming.frontTool
+        : 'none';
+    const topTool =
+      incoming.topTool === 'none' || TOP_TOOL_IDS.includes(incoming.topTool)
+        ? incoming.topTool
+        : 'none';
+    const sensors = {
+      distance: Boolean(incoming.sensors.distance),
+      color: Boolean(incoming.sensors.color),
+      lineFollower: Boolean(incoming.sensors.lineFollower),
+      gps: Boolean(incoming.sensors.gps),
+    };
+    let nextConfig: RobotConfig = { chassis, drivetrain, frontTool, topTool, sensors };
+    if (!validateManipulatorPairing(nextConfig).valid) {
+      nextConfig = { ...nextConfig, topTool: 'none' };
+    }
+
+    const nextVersions = { ...state.slotVersions };
+    const changed = {
+      chassis: state.config.chassis !== nextConfig.chassis,
+      drivetrain: state.config.drivetrain !== nextConfig.drivetrain,
+      manipulator:
+        state.config.frontTool !== nextConfig.frontTool ||
+        state.config.topTool !== nextConfig.topTool,
+      sensor:
+        state.config.sensors.distance !== nextConfig.sensors.distance ||
+        state.config.sensors.color !== nextConfig.sensors.color ||
+        state.config.sensors.lineFollower !== nextConfig.sensors.lineFollower ||
+        state.config.sensors.gps !== nextConfig.sensors.gps,
+    };
+
+    let anyChanged = false;
+    for (const slot of PART_SLOTS) {
+      if (changed[slot]) {
+        nextVersions[slot] += 1;
+        anyChanged = true;
+      }
+    }
+    if (!anyChanged) {
+      for (const slot of PART_SLOTS) {
+        nextVersions[slot] += 1;
+      }
+    }
+
+    const nextSeq = (state.lastSnapEvent?.seq ?? 0) + 1;
+    const accentColor = '#0F766E';
+    set({
+      config: nextConfig,
+      stats: computeRobotStats(nextConfig),
+      slotVersions: nextVersions,
+      pairingNotice: null,
+      lastSnapEvent: {
+        seq: nextSeq,
+        slot: 'all',
+        color: accentColor,
+        partId: null,
+      },
+    });
+    saveRobotConfig(nextConfig);
+    triggerHardwareFeedback('preset', accentColor);
+  },
 
   resetBuild: () => {
     const state = get();

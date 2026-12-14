@@ -13,9 +13,15 @@ import {
   type Vec3,
 } from './mountGeometry';
 
-function UltrasonicHead({ position }: { position: [number, number, number] }) {
+function UltrasonicHead({
+  position,
+  rotation,
+}: {
+  position: [number, number, number];
+  rotation?: [number, number, number];
+}) {
   return (
-    <group position={position}>
+    <group position={position} rotation={rotation}>
       {/* Main rounded clearcoat violet sensor housing */}
       <RoundedBox args={[0.42, 0.18, 0.16]} radius={0.045} smoothness={4} castShadow>
         <meshPhysicalMaterial
@@ -148,8 +154,8 @@ export function UltrasonicSensorMesh({
       >
         <meshStandardMaterial color={CAD_COLORS.sensorLight} roughness={0.34} />
       </RoundedBox>
-      {/* Twin-eye head */}
-      <UltrasonicHead position={[0, 0.06 + h, 0.02]} />
+      {/* Twin-eye head tilted slightly down matching the fixed optical ray */}
+      <UltrasonicHead position={[0, 0.06 + h, 0.02]} rotation={[0.12, 0, 0]} />
     </group>
   );
 }

@@ -210,25 +210,25 @@ export function computeDistanceSensorMount(
   if (topTool === 'linear_slide_lift') {
     return {
       position: [-(anchors.bodyW * 0.4), anchors.sensorY, anchors.bodyL / 2 - 0.16],
-      mastHeight: 0.18,
+      mastHeight: 0.06,
     };
   }
   if (frontTool === 'magnetic_picker') {
     return {
       position: [-(anchors.bodyW * 0.37), anchors.sensorY, anchors.bodyL / 2 - 0.13],
-      mastHeight: 0.2,
+      mastHeight: 0.06,
     };
   }
   if (topTool === 'catapult_launcher') {
     return {
       position: [-(anchors.bodyW / 2 - 0.065), anchors.sensorY, anchors.bodyL / 2 - 0.16],
-      mastHeight: 0.18,
+      mastHeight: 0.06,
       scale: 0.68,
     };
   }
   return {
     position: [0, anchors.sensorY, anchors.sensorZ],
-    mastHeight: 0.22,
+    mastHeight: 0.07,
   };
 }
 

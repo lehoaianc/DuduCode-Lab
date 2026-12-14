@@ -360,21 +360,21 @@ export function getDistanceSensorEyeLocalM(config: RobotConfig): SensorLocalOrig
   let posX = 0;
   let posY = spec.sensorY;
   let posZ = spec.sensorZ;
-  let mastHeight = 0.22;
+  let mastHeight = 0.07;
   let scale = 1;
 
   if (config.topTool === 'linear_slide_lift') {
     posX = -(spec.bodyW * 0.4);
     posZ = spec.bodyL / 2 - 0.16;
-    mastHeight = 0.18;
+    mastHeight = 0.06;
   } else if (config.frontTool === 'magnetic_picker') {
     posX = -(spec.bodyW * 0.37);
     posZ = spec.bodyL / 2 - 0.13;
-    mastHeight = 0.2;
+    mastHeight = 0.06;
   } else if (config.topTool === 'catapult_launcher') {
     posX = -(spec.bodyW / 2 - 0.065);
     posZ = spec.bodyL / 2 - 0.16;
-    mastHeight = 0.18;
+    mastHeight = 0.06;
     scale = 0.68;
   }
 

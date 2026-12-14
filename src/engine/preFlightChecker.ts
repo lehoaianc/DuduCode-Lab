@@ -152,15 +152,19 @@ export function checkPreFlight(program: Program, config: RobotConfig): PreFlight
 
           if (isHardwareApi(expr.callee) && !unlocked.has(expr.callee)) {
             const candidates = providersOf(expr.callee);
-            const missingPartId = candidates[0];
+            const blockedByCatapult =
+              expr.callee === 'intake.reverse' &&
+              config.frontTool === 'roller_intake' &&
+              config.topTool === 'catapult_launcher';
+            const missingPartId = blockedByCatapult ? undefined : candidates[0];
             errors.push({
               key: 'errors.preflight.missingPart',
               line: expr.line,
               column: expr.column,
               api: expr.callee,
               missingPartId,
-              candidatePartIds: candidates,
-              params: { api: expr.callee, part: missingPartId ?? '' },
+              candidatePartIds: blockedByCatapult ? [] : candidates,
+              params: { api: expr.callee, part: candidates[0] ?? '' },
             });
           }
           return;

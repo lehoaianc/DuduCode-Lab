@@ -1,6 +1,6 @@
 let sharedAudioContext: AudioContext | null = null;
 
-export type SynthCueKind = 'click' | 'step' | 'run' | 'snap' | 'preset';
+export type SynthCueKind = 'click' | 'step' | 'run' | 'snap' | 'preset' | 'success';
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -58,6 +58,24 @@ export function playSynthCue(
       gain.connect(ctx.destination);
       osc.start(start);
       osc.stop(start + 0.08);
+    });
+    return;
+  }
+
+  if (kind === 'success') {
+    const notes = [523.25, 659.25, 783.99];
+    notes.forEach((freq, index) => {
+      const start = now + index * 0.065;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.055, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.15);
     });
     return;
   }

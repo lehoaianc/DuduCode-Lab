@@ -431,7 +431,9 @@ export function compileFieldToArenaConfig(
           heightM: el.heightM,
         });
         break;
-      case 'elevated_goal':
+      case 'elevated_goal': {
+        const deckHeightM = el.tier === 2 ? 0.34 : 0.18;
+        const levelRequired: 1 | 2 = (el.baseY ?? 0) >= 0.15 ? 2 : el.tier;
         goalZones.push({
           id: el.id,
           kind: 'elevated_goal',
@@ -440,10 +442,12 @@ export function compileFieldToArenaConfig(
           widthM: el.widthM,
           heightM: el.heightM,
           baseY: el.baseY,
-          levelRequired: el.tier,
+          deckHeightM,
+          levelRequired,
           color: 'any',
         });
         break;
+      }
       case 'catapult_basket':
         goalZones.push({
           id: el.id,

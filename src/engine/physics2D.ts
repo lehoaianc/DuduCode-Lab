@@ -46,6 +46,7 @@ const CATAPULT_FLIGHT_SEC = 0.45;
 const CATAPULT_ARC_HEIGHT_M = 0.42;
 const CATAPULT_BASKET_HEIGHT_M = 0.24;
 const CATAPULT_BASKET_BASE_TOP_M = 0.024;
+const DISTANCE_RAY_SLOPE = 0.12;
 const LIFT_STEP_TIME_SEC = 0.25;
 const LIFT_CM_PER_LEVEL = 15;
 
@@ -97,6 +98,7 @@ export interface GoalZone extends RectZone {
   readonly kind: 'floor_zone' | 'elevated_goal' | 'catapult_basket';
   readonly radiusM?: number;
   readonly baseY?: number;
+  readonly deckHeightM?: number;
   readonly levelRequired: 0 | 1 | 2;
   readonly color?: SensorColor | 'any';
 }
@@ -296,7 +298,7 @@ function localToWorldVec(
   };
 }
 
-function rayAABB(
+function rayAABBInterval(
   ox: number,
   oy: number,
   dx: number,
@@ -305,8 +307,8 @@ function rayAABB(
   maxX: number,
   minY: number,
   maxY: number
-): number | null {
-  let tMin = 0;
+): { tMin: number; tMax: number } | null {
+  let tMin = -Infinity;
   let tMax = Infinity;
 
   if (Math.abs(dx) < 1e-9) {
@@ -331,19 +333,20 @@ function rayAABB(
     if (tMin > tMax) return null;
   }
 
-  return tMin >= 0 ? tMin : null;
+  if (tMax < 0) return null;
+  return { tMin, tMax };
 }
 
-function rayOBB(
+function rayOBBInterval(
   ox: number,
   oy: number,
   dx: number,
   dy: number,
   rect: RectZone,
   rotationRad = 0
-): number | null {
+): { tMin: number; tMax: number } | null {
   if (Math.abs(rotationRad) < 1e-9) {
-    return rayAABB(
+    return rayAABBInterval(
       ox,
       oy,
       dx,
@@ -359,7 +362,7 @@ function rayOBB(
   const sin = Math.sin(-rotationRad);
   const ldx = dx * cos - dy * sin;
   const ldy = dx * sin + dy * cos;
-  return rayAABB(
+  return rayAABBInterval(
     localOrigin.x,
     localOrigin.y,
     ldx,
@@ -371,14 +374,57 @@ function rayOBB(
   );
 }
 
-function rayCircle(
+function clipVerticalInterval(
+  tMin: number,
+  tMax: number,
+  oz: number,
+  dz: number,
+  minZ: number,
+  maxZ: number
+): number | null {
+  let lo = Math.max(0, tMin);
+  let hi = tMax;
+  if (Math.abs(dz) < 1e-9) {
+    if (oz < minZ || oz > maxZ) return null;
+  } else {
+    let tz1 = (minZ - oz) / dz;
+    let tz2 = (maxZ - oz) / dz;
+    if (tz1 > tz2) [tz1, tz2] = [tz2, tz1];
+    lo = Math.max(lo, tz1);
+    hi = Math.min(hi, tz2);
+  }
+  return lo <= hi ? lo : null;
+}
+
+function ray3DOBB(
   ox: number,
   oy: number,
+  oz: number,
   dx: number,
   dy: number,
+  dz: number,
+  rect: RectZone,
+  rotationRad: number,
+  minZ: number,
+  maxZ: number
+): number | null {
+  const xy = rayOBBInterval(ox, oy, dx, dy, rect, rotationRad);
+  if (!xy) return null;
+  return clipVerticalInterval(xy.tMin, xy.tMax, oz, dz, minZ, maxZ);
+}
+
+function ray3DCylinder(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
   cx: number,
   cy: number,
-  radius: number
+  radius: number,
+  minZ: number,
+  maxZ: number
 ): number | null {
   const fx = ox - cx;
   const fy = oy - cy;
@@ -389,6 +435,33 @@ function rayCircle(
   const sqrtD = Math.sqrt(disc);
   const t1 = (-b - sqrtD) / 2;
   const t2 = (-b + sqrtD) / 2;
+  if (t2 < 0) return null;
+  return clipVerticalInterval(t1, t2, oz, dz, minZ, maxZ);
+}
+
+function ray3DSphere(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  cx: number,
+  cy: number,
+  cz: number,
+  radius: number
+): number | null {
+  const fx = ox - cx;
+  const fy = oy - cy;
+  const fz = oz - cz;
+  const a = dx * dx + dy * dy + dz * dz;
+  const b = 2 * (fx * dx + fy * dy + fz * dz);
+  const c = fx * fx + fy * fy + fz * fz - radius * radius;
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) return null;
+  const sqrtD = Math.sqrt(disc);
+  const t1 = (-b - sqrtD) / (2 * a);
+  const t2 = (-b + sqrtD) / (2 * a);
   if (t1 >= 0) return t1;
   if (t2 >= 0) return t2;
   return null;
@@ -820,19 +893,22 @@ export class Physics2DWorld implements VmHost {
 
     switch (api) {
       case 'wheels.drive': {
-        const spd = Number(args[0] ?? 0);
+        const raw = Number(args[0] ?? 0);
+        const spd = Number.isFinite(raw) ? raw : 0;
         this.driveCmd = clamp(spd, -100, 100) / 100;
         return { value: null };
       }
       case 'wheels.strafe': {
-        const spd = Number(args[0] ?? 0);
+        const raw = Number(args[0] ?? 0);
+        const spd = Number.isFinite(raw) ? raw : 0;
         if (this.stats.holonomic) {
           this.strafeCmd = clamp(spd, -100, 100) / 100;
         }
         return { value: null };
       }
       case 'wheels.turn': {
-        const deg = Number(args[0] ?? 0);
+        const raw = Number(args[0] ?? 0);
+        const deg = Number.isFinite(raw) ? raw : 0;
         this.manualDriveMode = false;
         this.turnRemainingRad += (deg * Math.PI) / 180;
         return { value: null, pending: Math.abs(this.turnRemainingRad) > 1e-6 };
@@ -882,7 +958,8 @@ export class Physics2DWorld implements VmHost {
       case 'catapult.is_ready':
         return { value: this.catapultCooldownSec <= 0 };
       case 'lift.set_level': {
-        const lvl = clamp(Math.round(Number(args[0] ?? 0)), 0, 2);
+        const raw = Number(args[0] ?? 0);
+        const lvl = clamp(Math.round(Number.isFinite(raw) ? raw : 0), 0, 2);
         const delta = Math.abs(lvl - this.liftLevel);
         this.liftTargetLevel = lvl;
         if (delta === 0) {
@@ -1051,6 +1128,9 @@ export class Physics2DWorld implements VmHost {
     if (hasBattery && this.intakeActive) {
       this.sweepCubes();
     }
+    if (hasBattery && this.magnetActive && this.magnetLowered && this.heldObjectId === null) {
+      this.grabMagneticItem();
+    }
 
     // 5. Battery drain (skipped when infiniteBattery is enabled for Sandbox)
     if (hasBattery && !this.arena.infiniteBattery) {
@@ -1198,11 +1278,13 @@ export class Physics2DWorld implements VmHost {
             scores[goal.id] += 1;
           }
         } else if (goal.kind === 'catapult_basket') {
+          if (obj.kind === 'heavy_crate') continue;
           const r = goal.radiusM ?? Math.min(goal.widthM, goal.heightM) / 2;
+          const aboveBasketFloor = (obj.baseY ?? 0) >= (goal.baseY ?? 0) - 0.01;
           if (
             obj.scoredGoalId === goal.id ||
             obj.containedBasketId === goal.id ||
-            Math.hypot(obj.x - goal.x, obj.y - goal.y) <= r
+            (aboveBasketFloor && Math.hypot(obj.x - goal.x, obj.y - goal.y) <= r)
           ) {
             scores[goal.id] += 1;
           }
@@ -1246,6 +1328,12 @@ export class Physics2DWorld implements VmHost {
               const goal = (this.arena.goalZones ?? []).find((g) => g.id === obj.scoredGoalId);
               if (goal) {
                 obj.elevationLevel = goal.levelRequired;
+                if (goal.kind === 'catapult_basket') {
+                  obj.containedBasketId = goal.id;
+                  obj.baseY = (goal.baseY ?? 0) + CATAPULT_BASKET_BASE_TOP_M;
+                  this.resolveObjectStatic(obj);
+                  settlePairs = true;
+                }
               }
             } else {
               this.resolveObjectStatic(obj);
@@ -1340,7 +1428,7 @@ export class Physics2DWorld implements VmHost {
       const basket = (this.arena.goalZones ?? []).find((g) => g.id === obj.containedBasketId);
       if (basket) {
         const basketR = basket.radiusM ?? Math.min(basket.widthM, basket.heightM) / 2;
-        const innerR = Math.max(0.03, basketR * 0.78 - obj.radiusM);
+        const innerR = Math.max(0.04, basketR * 0.8 - obj.radiusM);
         const dx = obj.x - basket.x;
         const dy = obj.y - basket.y;
         const dist = Math.hypot(dx, dy);
@@ -1361,7 +1449,12 @@ export class Physics2DWorld implements VmHost {
       }
     }
 
+    const objBot = obj.baseY ?? 0;
+    const objTop = objBot + objectPhysicalHeight(obj.kind, obj.radiusM);
+
     for (const goal of this.arena.goalZones ?? []) {
+      const goalBot = goal.baseY ?? 0;
+      if (objTop <= goalBot + 0.01) continue;
       if (goal.kind === 'elevated_goal') {
         const goalOBB = zoneToWorldOBB(goal, 0);
         const res = this.resolveObjectAgainstObjOrBox(obj, goalOBB);
@@ -1754,14 +1847,14 @@ export class Physics2DWorld implements VmHost {
       for (let i = 0; i < this.objects.length; i++) {
         const a = this.objects[i];
         if (a.collected || a.held || a.inFlight || (a.elevationLevel ?? 0) > 0) continue;
-        if ((a.baseY ?? 0) > 0.16) continue;
+        if (!a.containedBasketId && (a.baseY ?? 0) > 0.16) continue;
         const aBot = a.baseY ?? 0;
         const aTop = aBot + objectPhysicalHeight(a.kind, a.radiusM);
 
         for (let j = i + 1; j < this.objects.length; j++) {
           const b = this.objects[j];
           if (b.collected || b.held || b.inFlight || (b.elevationLevel ?? 0) > 0) continue;
-          if ((b.baseY ?? 0) > 0.16) continue;
+          if (!b.containedBasketId && (b.baseY ?? 0) > 0.16) continue;
           if ((a.containedBasketId ?? null) !== (b.containedBasketId ?? null)) continue;
           const bBot = b.baseY ?? 0;
           const bTop = bBot + objectPhysicalHeight(b.kind, b.radiusM);
@@ -1802,7 +1895,15 @@ export class Physics2DWorld implements VmHost {
   private settleStackedObjects(): void {
     const byHeight = [...this.objects].sort((u, v) => (u.baseY ?? 0) - (v.baseY ?? 0));
     for (const obj of byHeight) {
-      if (obj.collected || obj.held || obj.inFlight || (obj.elevationLevel ?? 0) > 0) continue;
+      if (
+        obj.collected ||
+        obj.held ||
+        obj.inFlight ||
+        obj.containedBasketId ||
+        (obj.elevationLevel ?? 0) > 0
+      ) {
+        continue;
+      }
       const curBase = obj.baseY ?? 0;
       if (curBase <= 0.025) continue;
       const hasSupport = byHeight.some((other) => {
@@ -1947,7 +2048,8 @@ export class Physics2DWorld implements VmHost {
           placedGoal.y - placedGoal.heightM / 2 + ext,
           placedGoal.y + placedGoal.heightM / 2 - ext
         );
-        obj.baseY = placedGoal.levelRequired === 2 ? 0.34 : 0.18;
+        const goalDeckH = placedGoal.deckHeightM ?? (placedGoal.levelRequired === 2 ? 0.34 : 0.18);
+        obj.baseY = (placedGoal.baseY ?? 0) + goalDeckH;
         obj.elevationLevel = placedGoal.levelRequired;
         obj.scoredGoalId = placedGoal.id;
       } else {
@@ -2083,8 +2185,8 @@ export class Physics2DWorld implements VmHost {
             startH * (1 - t) + endH * t + 4 * t * (1 - t) * CATAPULT_ARC_HEIGHT_M;
 
           let tRim = 1.0;
-          for (let i = 50; i <= 100; i++) {
-            const t = i / 100;
+          for (let i = 100; i <= 200; i++) {
+            const t = i / 200;
             if (arcY(t) <= basketTopY) {
               tRim = t;
               break;
@@ -2097,19 +2199,18 @@ export class Physics2DWorld implements VmHost {
           const distAtFloor = Math.hypot(rawTargetX - goal.x, rawTargetY - goal.y);
 
           const insideCatch =
-            peakY >= basketTopY - 0.02 &&
-            ((distAtRim <= basketR + 0.022 && distAtFloor <= basketR + 0.16) ||
-              distAtFloor <= basketR * 0.92);
+            peakY >= basketTopY - 0.01 &&
+            (distAtRim <= basketR + 0.02 || distAtFloor <= basketR);
 
           if (insideCatch) {
             capturedBasketId = goal.id;
             targetHeightM = (goal.baseY ?? 0) + CATAPULT_BASKET_BASE_TOP_M;
-            const innerR = Math.max(0.035, basketR * 0.72 - obj.radiusM);
+            const innerR = Math.max(0.04, basketR * 0.76 - obj.radiusM);
             const spread = (idx - (batch.length - 1) / 2) * obj.radiusM * 1.35;
-            const midX = (rimX + rawTargetX) * 0.5;
-            const midY = (rimY + rawTargetY) * 0.5;
-            const dx = midX - goal.x + lx * spread;
-            const dy = midY - goal.y + ly * spread;
+            const entryX = distAtRim <= basketR + 0.02 ? rimX : rawTargetX;
+            const entryY = distAtRim <= basketR + 0.02 ? rimY : rawTargetY;
+            const dx = entryX - goal.x + lx * spread;
+            const dy = entryY - goal.y + ly * spread;
             const d = Math.hypot(dx, dy);
             if (d > innerR && d > 1e-9) {
               targetX = goal.x + (dx / d) * innerR;
@@ -2121,7 +2222,7 @@ export class Physics2DWorld implements VmHost {
             break;
           }
 
-          if (peakY >= basketTopY - 0.05 && distAtRim <= basketR + obj.radiusM + 0.032) {
+          if (peakY >= basketTopY - 0.05 && distAtRim <= basketR + obj.radiusM + 0.028) {
             const outDist = basketR + obj.radiusM + 0.065;
             const dx = rimX - goal.x;
             const dy = rimY - goal.y;
@@ -2198,61 +2299,92 @@ export class Physics2DWorld implements VmHost {
   private raycastDistance(): { distanceCm: number; hitHeightM: number } {
     const dx = Math.cos(this.headingRad);
     const dy = Math.sin(this.headingRad);
+    const dz = -DISTANCE_RAY_SLOPE;
     const { ox, oy, originHeightM } = this.getDistanceRayOriginWorld();
+    const oz = originHeightM;
 
     let minT = Infinity;
-    let hitHeightM = Math.min(originHeightM * 0.72, 0.14);
 
-    const recordHit = (t: number | null, targetH: number) => {
-      if (t !== null && t < minT) {
-        minT = t;
-        hitHeightM = targetH;
+    const checkWall = (tWall: number) => {
+      if (tWall < 0 || tWall >= minT) return;
+      const z = oz + dz * tWall;
+      if (z >= 0 && z <= 0.305) {
+        minT = tWall;
       }
     };
+    if (dx > 1e-9) checkWall((this.arena.widthM - ox) / dx);
+    else if (dx < -1e-9) checkWall((0 - ox) / dx);
+    if (dy > 1e-9) checkWall((this.arena.heightM - oy) / dy);
+    else if (dy < -1e-9) checkWall((0 - oy) / dy);
 
-    const perimeterH = Math.min(originHeightM * 0.72, 0.14);
-    if (dx > 1e-9) recordHit((this.arena.widthM - ox) / dx, perimeterH);
-    else if (dx < -1e-9) recordHit((0 - ox) / dx, perimeterH);
-    if (dy > 1e-9) recordHit((this.arena.heightM - oy) / dy, perimeterH);
-    else if (dy < -1e-9) recordHit((0 - oy) / dy, perimeterH);
+    // Intersect floor plane y = 0 only if beam descends below ground before hitting anything
+    if (dz < -1e-9) {
+      const tFloor = (0.005 - oz) / dz;
+      if (tFloor >= 0 && tFloor < minT) minT = tFloor;
+    }
 
     for (const obs of this.arena.obstacles ?? []) {
-      const t = rayOBB(ox, oy, dx, dy, obs, obs.rotationRad ?? 0);
-      const obsH = obs.kind === 'low_barrier' ? 0.048 : Math.min(originHeightM * 0.72, 0.13);
-      recordHit(t, obsH);
+      const obsMaxZ = obs.kind === 'low_barrier' ? 0.08 : 0.28;
+      const t = ray3DOBB(ox, oy, oz, dx, dy, dz, obs, obs.rotationRad ?? 0, 0, obsMaxZ);
+      if (t !== null && t < minT) minT = t;
     }
 
     for (const goal of this.arena.goalZones ?? []) {
+      const baseZ = goal.baseY ?? 0;
       if (goal.kind === 'elevated_goal') {
-        const t = rayOBB(ox, oy, dx, dy, goal, 0);
-        recordHit(t, goal.levelRequired === 2 ? 0.16 : 0.1);
+        const h = goal.deckHeightM ?? (goal.levelRequired === 2 ? 0.34 : 0.18);
+        const t = ray3DOBB(ox, oy, oz, dx, dy, dz, goal, 0, baseZ, baseZ + h);
+        if (t !== null && t < minT) minT = t;
       } else if (goal.kind === 'catapult_basket') {
         const r = goal.radiusM ?? Math.min(goal.widthM, goal.heightM) / 2;
-        const t = rayCircle(ox, oy, dx, dy, goal.x, goal.y, r);
-        recordHit(t, (goal.baseY ?? 0) + 0.12);
+        const t = ray3DCylinder(
+          ox,
+          oy,
+          oz,
+          dx,
+          dy,
+          dz,
+          goal.x,
+          goal.y,
+          r,
+          baseZ,
+          baseZ + CATAPULT_BASKET_HEIGHT_M
+        );
+        if (t !== null && t < minT) minT = t;
       }
     }
 
     for (const obj of this.objects) {
-      if (obj.collected || obj.held || obj.inFlight || obj.containedBasketId || (obj.baseY ?? 0) > 0.18) {
+      if (obj.collected || obj.held || obj.inFlight || obj.containedBasketId) {
         continue;
       }
+      const baseZ = obj.baseY ?? 0;
+      const height = objectPhysicalHeight(obj.kind, obj.radiusM);
       let t: number | null;
       if (isBoxPiece(obj.kind)) {
         const s = obj.radiusM * 1.85;
-        t = rayOBB(ox, oy, dx, dy, { x: obj.x, y: obj.y, widthM: s, heightM: s }, 0);
+        t = ray3DOBB(
+          ox,
+          oy,
+          oz,
+          dx,
+          dy,
+          dz,
+          { x: obj.x, y: obj.y, widthM: s, heightM: s },
+          0,
+          baseZ,
+          baseZ + height
+        );
       } else {
-        t = rayCircle(ox, oy, dx, dy, obj.x, obj.y, obj.radiusM);
+        t = ray3DSphere(ox, oy, oz, dx, dy, dz, obj.x, obj.y, baseZ + obj.radiusM, obj.radiusM);
       }
-      const objBase = obj.baseY ?? 0;
-      const objHitH =
-        obj.kind === 'heavy_crate'
-          ? objBase + 0.1
-          : isBoxPiece(obj.kind)
-            ? objBase + obj.radiusM
-            : objBase + obj.radiusM * 1.05;
-      recordHit(t, objHitH);
+      if (t !== null && t < minT) minT = t;
     }
+
+    const hitDistM = Number.isFinite(minT)
+      ? Math.min(MAX_ULTRASONIC_CM / 100, Math.max(0, minT))
+      : MAX_ULTRASONIC_CM / 100;
+    const hitHeightM = Math.max(0.005, originHeightM + dz * hitDistM);
 
     if (!Number.isFinite(minT)) {
       return { distanceCm: MAX_ULTRASONIC_CM, hitHeightM };
@@ -2272,16 +2404,31 @@ export class Physics2DWorld implements VmHost {
     };
   }
 
-  private sampleColorSensor(): SensorColor {
+  private findNearestColorObject(): ArenaObject | null {
     const { sx, sy } = this.getColorSensorSampleWorld();
+    let best: ArenaObject | null = null;
+    let bestDist = Infinity;
 
     for (const obj of this.objects) {
       if (obj.collected || obj.inFlight) continue;
-      if (Math.hypot(obj.x - sx, obj.y - sy) <= obj.radiusM + 0.085) {
-        return obj.color;
+      if (!obj.held && (obj.baseY ?? 0) > 0.14) continue;
+      const dist = Math.hypot(obj.x - sx, obj.y - sy);
+      if (dist <= obj.radiusM + 0.115 && dist < bestDist) {
+        bestDist = dist;
+        best = obj;
       }
     }
 
+    return best;
+  }
+
+  private sampleColorSensor(): SensorColor {
+    const hit = this.findNearestColorObject();
+    if (hit) {
+      return hit.color;
+    }
+
+    const { sx, sy } = this.getColorSensorSampleWorld();
     for (const zone of this.arena.colorZones ?? []) {
       if (pointInRect(sx, sy, zone) || pointInRect(this.x, this.y, zone)) {
         return zone.color;
@@ -2292,15 +2439,7 @@ export class Physics2DWorld implements VmHost {
   }
 
   private hasNearbyColorObject(): boolean {
-    const { sx, sy } = this.getColorSensorSampleWorld();
-
-    for (const obj of this.objects) {
-      if (obj.collected || obj.inFlight) continue;
-      if (Math.hypot(obj.x - sx, obj.y - sy) <= obj.radiusM + 0.085) {
-        return true;
-      }
-    }
-    return false;
+    return this.findNearestColorObject() !== null;
   }
 
   private isPointOnLine(px: number, py: number): boolean {
