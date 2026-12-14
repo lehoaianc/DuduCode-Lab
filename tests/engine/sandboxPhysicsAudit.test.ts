@@ -284,7 +284,7 @@ wheels.drive(0)
 });
 
 describe('Sandbox Physics Audit — Sensor Origins & Calibrated Readings', () => {
-  it('emits distance ray from the mounted ultrasonic sensor eyes (including side offset & height)', () => {
+  it('emits a lower fixed-slope 3D distance ray with zero fake floating hits above low pieces', () => {
     const centerCfg: RobotConfig = {
       ...DEFAULT_ROBOT_CONFIG,
       frontTool: 'none',
@@ -301,70 +301,129 @@ describe('Sandbox Physics Audit — Sensor Origins & Calibrated Readings', () =>
     const centerEye = getDistanceSensorEyeLocalM(centerCfg);
     const liftEye = getDistanceSensorEyeLocalM(liftCfg);
     expect(centerEye.latM).toBe(0);
+    expect(centerEye.heightM).toBeLessThan(0.2);
     expect(liftEye.latM).toBeLessThan(-0.1);
 
-    const layout = {
+    // 1. A close low Game Ball (top 9.6 cm) well below the ~18 cm beam is NOT faked-hit in mid-air;
+    // the 0.12-slope beam clears it and reaches its floor cutoff (~155 cm ahead)
+    const nearBallLayout = {
       ...createEmptyFieldLayout(),
       startPose: { position: { x: 1.0, y: 1.8 }, headingRad: 0 },
-      elements: [createFieldElement('game_ball', 2.0, 1.8, { color: 'red' })],
+      elements: [createFieldElement('game_ball', 1.45, 1.8, { color: 'red' })],
     };
+    const nearBallRead = new Physics2DWorld(
+      centerCfg,
+      compileFieldToArenaConfig(nearBallLayout)
+    ).getSensorReadings();
+    expect(nearBallRead.distanceRay.originY).toBeCloseTo(1.8, 5);
+    expect(nearBallRead.distanceRay.originHeightM).toBeCloseTo(centerEye.heightM, 5);
+    expect(nearBallRead.distanceRay.hitX).toBeGreaterThan(2.5);
+    expect(nearBallRead.distanceRay.hitX).toBeLessThan(2.9);
+    expect(nearBallRead.distanceCm).toBeCloseTo(155.3, 0);
 
-    const centerWorld = new Physics2DWorld(centerCfg, compileFieldToArenaConfig(layout));
-    const liftWorld = new Physics2DWorld(liftCfg, compileFieldToArenaConfig(layout));
+    // 2. A farther Game Ball (~1.1 m ahead) where the descending 0.12 ray physically reaches ball height IS hit cleanly
+    const farBallLayout = {
+      ...createEmptyFieldLayout(),
+      startPose: { position: { x: 0.4, y: 1.8 }, headingRad: 0 },
+      elements: [createFieldElement('game_ball', 1.65, 1.8, { color: 'red' })],
+    };
+    const farBallRead = new Physics2DWorld(
+      centerCfg,
+      compileFieldToArenaConfig(farBallLayout)
+    ).getSensorReadings();
+    expect(farBallRead.distanceRay.hitX).toBeGreaterThan(1.65 - 0.05);
+    expect(farBallRead.distanceRay.hitX).toBeLessThan(1.65);
+    const farBallSlope =
+      (farBallRead.distanceRay.originHeightM - farBallRead.distanceRay.hitHeightM) /
+      (farBallRead.distanceCm / 100);
+    expect(farBallSlope).toBeCloseTo(0.12, 3);
 
-    const cRead = centerWorld.getSensorReadings();
-    const lRead = liftWorld.getSensorReadings();
+    // 3. A Heavy Crate or stacked ball in close range physically intersects the 3D beam at identical 0.12 slope
+    const crateLayout = {
+      ...createEmptyFieldLayout(),
+      startPose: { position: { x: 1.0, y: 1.8 }, headingRad: 0 },
+      elements: [createFieldElement('heavy_crate', 1.75, 1.8)],
+    };
+    const crateRead = new Physics2DWorld(
+      centerCfg,
+      compileFieldToArenaConfig(crateLayout)
+    ).getSensorReadings();
+    const crateHalf = 0.125 * 1.85 * 0.5;
+    expect(crateRead.distanceRay.hitX).toBeCloseTo(1.75 - crateHalf, 3);
+    const crateSlope =
+      (crateRead.distanceRay.originHeightM - crateRead.distanceRay.hitHeightM) /
+      (crateRead.distanceCm / 100);
+    expect(crateSlope).toBeCloseTo(0.12, 3);
 
-    expect(cRead.distanceRay.originY).toBeCloseTo(1.8, 5);
-    expect(cRead.distanceRay.originHeightM).toBeCloseTo(centerEye.heightM, 5);
-    // Centered beam hits red ball at x = 2.0 - 0.048 = 1.952 and angles down onto ball height
-    expect(cRead.distanceRay.hitX).toBeCloseTo(2.0 - 0.048, 3);
-    expect(cRead.distanceRay.hitHeightM).toBeLessThan(cRead.distanceRay.originHeightM);
-    expect(cRead.distanceRay.hitHeightM).toBeCloseTo(0.048 * 1.05, 3);
-    expect(cRead.distanceCm).toBeCloseTo(((2.0 - 0.048) - cRead.distanceRay.originX) * 100, 1);
-
-    // Side-mounted Lift distance sensor sits outboard along -lat, clearing center ball to hit east wall (3.60m)
-    expect(lRead.distanceRay.originY).toBeCloseTo(1.8 + liftEye.latM, 5);
-    expect(lRead.distanceRay.hitX).toBeCloseTo(3.6, 3);
-    expect(lRead.distanceRay.hitHeightM).toBeGreaterThan(0.1);
-    expect(lRead.distanceRay.hitHeightM).toBeLessThan(lRead.distanceRay.originHeightM);
+    // Side-mounted Lift distance sensor sits outboard along -lat, clearing narrow center ball to hit open floor farther out
+    const liftRead = new Physics2DWorld(
+      liftCfg,
+      compileFieldToArenaConfig(farBallLayout)
+    ).getSensorReadings();
+    expect(liftRead.distanceRay.originY).toBeCloseTo(1.8 + liftEye.latM, 5);
+    expect(liftRead.distanceCm).toBeGreaterThan(farBallRead.distanceCm + 25);
   });
 
-  it('catches twin catapult shots inside basket rim without ejecting them outside', () => {
+  it('catches catapult shots across near/mid/far hoop rim entries and keeps balls inside stacked baskets', () => {
     const cfg: RobotConfig = {
       ...DEFAULT_ROBOT_CONFIG,
       frontTool: 'roller_intake',
       topTool: 'catapult_launcher',
     };
-    const basket = createFieldElement('catapult_basket', 2.28, 1.8, { color: 'red' });
-    const layout = {
+
+    for (const basketX of [1.78, 2.05, 2.28]) {
+      const basket = createFieldElement('catapult_basket', basketX, 1.8, { color: 'red' });
+      const layout = {
+        ...createEmptyFieldLayout(),
+        startPose: { position: { x: 0.9, y: 1.8 }, headingRad: 0 },
+        elements: [
+          createFieldElement('game_ball', 1.15, 1.8, { color: 'red' }),
+          createFieldElement('game_ball', 1.28, 1.8, { color: 'red' }),
+          basket,
+        ],
+      };
+
+      const world = new Physics2DWorld(cfg, compileFieldToArenaConfig(layout, { infiniteBattery: true }));
+      world.callApi('intake.on', []);
+      for (let i = 0; i < 6; i++) world.step(DT);
+      expect(world.callApi('intake.count', []).value).toBe(2);
+
+      expect(world.callApi('catapult.launch', []).value).toBe(true);
+      expect(world.getProjectiles().every((p) => p.targetHeightM < 0.05)).toBe(true);
+
+      // Step through flight & extra settle + drive bump toward basket
+      for (let i = 0; i < 30; i++) world.step(DT);
+      world.callApi('wheels.drive', [80]);
+      for (let i = 0; i < 15; i++) world.step(DT);
+
+      expect(world.getGoalScores()[basket.id]).toBe(2);
+      for (const ball of world.getObjects()) {
+        expect(ball.containedBasketId).toBe(basket.id);
+        expect(Math.hypot(ball.x - basket.x, ball.y - basket.y)).toBeLessThan(basket.radiusM);
+      }
+    }
+
+    // Basket stacked on L1 elevated goal also retains caught balls inside without sinking
+    const stand = createFieldElement('elevated_goal', 1.98, 1.8, { tier: 1, color: 'red' });
+    const stackedBasket = createFieldElement('catapult_basket', 1.98, 1.8, {
+      color: 'red',
+      baseY: 0.18,
+      supportId: stand.id,
+    });
+    const stackedLayout = {
       ...createEmptyFieldLayout(),
       startPose: { position: { x: 0.9, y: 1.8 }, headingRad: 0 },
-      elements: [
-        createFieldElement('game_ball', 1.15, 1.8, { color: 'red' }),
-        createFieldElement('game_ball', 1.28, 1.8, { color: 'red' }),
-        basket,
-      ],
+      elements: [createFieldElement('game_ball', 1.15, 1.8, { color: 'red' }), stand, stackedBasket],
     };
-
-    const world = new Physics2DWorld(cfg, compileFieldToArenaConfig(layout, { infiniteBattery: true }));
-    world.callApi('intake.on', []);
-    for (let i = 0; i < 6; i++) world.step(DT);
-    expect(world.callApi('intake.count', []).value).toBe(2);
-
-    expect(world.callApi('catapult.launch', []).value).toBe(true);
-    expect(world.getProjectiles().every((p) => p.targetHeightM < 0.05)).toBe(true);
-
-    // Step through flight & extra settle + drive bump toward basket
-    for (let i = 0; i < 30; i++) world.step(DT);
-    world.callApi('wheels.drive', [80]);
-    for (let i = 0; i < 15; i++) world.step(DT);
-
-    expect(world.getGoalScores()[basket.id]).toBe(2);
-    for (const ball of world.getObjects()) {
-      expect(ball.containedBasketId).toBe(basket.id);
-      expect(Math.hypot(ball.x - basket.x, ball.y - basket.y)).toBeLessThan(basket.radiusM);
-    }
+    const stackedWorld = new Physics2DWorld(cfg, compileFieldToArenaConfig(stackedLayout, { infiniteBattery: true }));
+    stackedWorld.callApi('intake.on', []);
+    for (let i = 0; i < 6; i++) stackedWorld.step(DT);
+    expect(stackedWorld.callApi('catapult.launch', []).value).toBe(true);
+    for (let i = 0; i < 30; i++) stackedWorld.step(DT);
+    const ball = stackedWorld.getObjects().find((o) => o.kind === 'ball')!;
+    expect(ball.containedBasketId).toBe(stackedBasket.id);
+    expect(ball.baseY).toBeCloseTo(0.18 + 0.024, 3);
+    expect(stackedWorld.getGoalScores()[stackedBasket.id]).toBe(1);
   });
 
   it('updates liftLevel progressively during lift.set_level so robot drives past ground stand', () => {
