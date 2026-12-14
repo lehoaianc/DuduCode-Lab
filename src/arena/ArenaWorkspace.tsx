@@ -30,6 +30,18 @@ import {
   type Telemetry,
 } from '../engine';
 import { getTranslations } from '../i18n';
+import {
+  MissionBriefDeck,
+  MissionCompleteBanner,
+  MissionHeaderBar,
+  createMissionTracker,
+  evaluateHardwareReadiness,
+  evaluateMissionProgress,
+  getMissionById,
+  type MissionEvaluationResult,
+  type MissionProgressTracker,
+} from '../missions';
+import { useMissionStore } from '../store/missionStore';
 import { useRobotStore } from '../store/robotStore';
 import { useSandboxStore, type SimSpeedMultiplier } from '../store/sandboxStore';
 import { useStudioStore } from '../store/studioStore';
@@ -106,24 +118,50 @@ function readHardwareGamepadState(): { connected: boolean; keys: Set<string> } {
 }
 
 export function ArenaWorkspace() {
-  const { locale, soundEnabled, visualFirstMode, emitVisualCue } = useStudioStore();
+  const {
+    locale,
+    soundEnabled,
+    visualFirstMode,
+    arenaMode,
+    setActiveWorkspace,
+    emitVisualCue,
+  } = useStudioStore();
+  const isMissions = arenaMode === 'missions';
+
   const robotConfig = useRobotStore((s) => s.config);
   const robotStats = useRobotStore((s) => s.stats);
   const t = getTranslations(locale);
 
   const {
-    layout,
+    layout: sandboxLayout,
     showTrail,
-    code,
-    codeDirty,
+    code: sandboxCode,
+    codeDirty: sandboxCodeDirty,
     speedMultiplier,
     toggleShowTrail,
-    setCode,
+    setCode: setSandboxCode,
     setSpeedMultiplier,
     clearElements,
     appendConsoleLog,
     clearConsoleLogs,
   } = useSandboxStore();
+
+  const {
+    activeMissionId,
+    completedMissionIds,
+    missionCodes,
+    selectMission,
+    selectPrevMission,
+    selectNextMission,
+    setMissionCode,
+    loadStarterCode,
+    markMissionCompleted,
+  } = useMissionStore();
+
+  const activeMission = getMissionById(activeMissionId);
+  const activeLayout = isMissions ? activeMission.layout : sandboxLayout;
+  const activeCode = isMissions ? (missionCodes[activeMission.id] ?? '') : sandboxCode;
+  const hardwareReadiness = evaluateHardwareReadiness(robotConfig, activeMission);
 
   const [simStatus, setSimStatus] = useState<SimStatus>('idle');
   const [isSettling, setIsSettling] = useState(false);
@@ -138,9 +176,10 @@ export function ArenaWorkspace() {
   const [gamepadOpen, setGamepadOpen] = useState(false);
   const [hwGamepadConnected, setHwGamepadConnected] = useState(false);
   const [activeGamepadKeys, setActiveGamepadKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [missionBannerVisible, setMissionBannerVisible] = useState(false);
 
   const worldRef = useRef<Physics2DWorld>(
-    new Physics2DWorld(robotConfig, compileFieldToArenaConfig(layout, { infiniteBattery: true }))
+    new Physics2DWorld(robotConfig, compileFieldToArenaConfig(activeLayout, { infiniteBattery: true }))
   );
   const vmRef = useRef<TickVM | null>(null);
   const virtualKeysRef = useRef<Set<string>>(new Set());
@@ -148,15 +187,39 @@ export function ArenaWorkspace() {
   const hwKeysRef = useRef<Set<string>>(new Set());
   const mergedKeysRef = useRef<Set<string>>(new Set());
   const manualTailTicksRef = useRef(0);
+  const missionTrackerRef = useRef<MissionProgressTracker>(createMissionTracker());
+  const missionCompletedThisRunRef = useRef(false);
+  const runUsedDriveRef = useRef(false);
 
   const [frame, setFrame] = useState<FrameSnapshot>(() => captureWorldFrame(worldRef.current));
+  const [missionEval, setMissionEval] = useState<MissionEvaluationResult>(() =>
+    evaluateMissionProgress(activeMission, worldRef.current, missionTrackerRef.current)
+  );
 
   const triggerCue = useCallback(
-    (kind: 'click' | 'step' | 'run', color = '#0F766E') => {
+    (kind: 'click' | 'step' | 'run' | 'success', color = '#0F766E') => {
       playSynthCue(kind, soundEnabled, visualFirstMode || !soundEnabled);
       emitVisualCue(color);
     },
     [soundEnabled, visualFirstMode, emitVisualCue]
+  );
+
+  const syncMissionEvaluation = useCallback(
+    (world: Physics2DWorld, options: { readonly isSettled?: boolean; readonly allowComplete?: boolean } = {}) => {
+      if (!isMissions) return;
+      const nextEval = evaluateMissionProgress(activeMission, world, missionTrackerRef.current, {
+        isSettled: options.isSettled,
+      });
+      setMissionEval(nextEval);
+
+      if (options.allowComplete && nextEval.allComplete && !missionCompletedThisRunRef.current) {
+        missionCompletedThisRunRef.current = true;
+        markMissionCompleted(activeMission.id);
+        setMissionBannerVisible(true);
+        triggerCue('success', '#16A34A');
+      }
+    },
+    [isMissions, activeMission, markMissionCompleted, triggerCue]
   );
 
   const syncMergedKeys = useCallback(() => {
@@ -239,12 +302,28 @@ export function ArenaWorkspace() {
     [syncMergedKeys]
   );
 
-  // Keep starter code synced when user hasn't manually edited code
+  // Keep starter code synced when user hasn't manually edited code in Sandbox
   useEffect(() => {
-    if (!codeDirty) {
-      setCode(generateStarterCode(robotConfig, locale), false);
+    if (!sandboxCodeDirty) {
+      setSandboxCode(generateStarterCode(robotConfig, locale), false);
     }
-  }, [robotConfig, locale, codeDirty, setCode]);
+  }, [robotConfig, locale, sandboxCodeDirty, setSandboxCode]);
+
+  // Reset simulation cleanly when switching between Sandbox <-> Missions or switching mission
+  useEffect(() => {
+    vmRef.current = null;
+    setSimStatus('idle');
+    setIsSettling(false);
+    setActiveLine(null);
+    setVariables({});
+    setRuntimeError(null);
+    setMissionBannerVisible(false);
+    missionTrackerRef.current = createMissionTracker();
+    missionCompletedThisRunRef.current = false;
+    if (isMissions) {
+      setGamepadOpen(false);
+    }
+  }, [isMissions, activeMission.id]);
 
   // If 3D CAD robot config changes during/after a run, return cleanly to idle preview
   useEffect(() => {
@@ -254,6 +333,9 @@ export function ArenaWorkspace() {
     setActiveLine(null);
     setVariables({});
     setRuntimeError(null);
+    setMissionBannerVisible(false);
+    missionTrackerRef.current = createMissionTracker();
+    missionCompletedThisRunRef.current = false;
   }, [robotConfig]);
 
   // Sync Physics2DWorld whenever idle and layout or robotConfig changes
@@ -261,16 +343,22 @@ export function ArenaWorkspace() {
     if (simStatus !== 'idle') return;
     const nextWorld = new Physics2DWorld(
       robotConfig,
-      compileFieldToArenaConfig(layout, { infiniteBattery: true })
+      compileFieldToArenaConfig(activeLayout, { infiniteBattery: true })
     );
     worldRef.current = nextWorld;
     setFrame(captureWorldFrame(nextWorld));
-  }, [simStatus, robotConfig, layout]);
+    if (isMissions) {
+      missionTrackerRef.current = createMissionTracker();
+      setMissionEval(
+        evaluateMissionProgress(activeMission, nextWorld, missionTrackerRef.current)
+      );
+    }
+  }, [simStatus, robotConfig, activeLayout, isMissions, activeMission]);
 
   const initializeRun = useCallback((): boolean => {
     let program;
     try {
-      program = parse(code);
+      program = parse(activeCode);
     } catch (err) {
       if (err instanceof EngineError) {
         setRuntimeError({ key: err.key, line: err.line, params: err.params });
@@ -292,12 +380,18 @@ export function ArenaWorkspace() {
 
     clearConsoleLogs();
     setRuntimeError(null);
+    setMissionBannerVisible(false);
+    missionTrackerRef.current = createMissionTracker();
+    missionCompletedThisRunRef.current = false;
+    runUsedDriveRef.current =
+      preflight.usedApis.includes('wheels.drive') ||
+      preflight.usedApis.includes('wheels.strafe');
 
     const freshWorld = new Physics2DWorld(
       robotConfig,
-      compileFieldToArenaConfig(layout, { infiniteBattery: true })
+      compileFieldToArenaConfig(activeLayout, { infiniteBattery: true })
     );
-    freshWorld.setLineCount(countCodeLines(code));
+    freshWorld.setLineCount(countCodeLines(activeCode));
     freshWorld.setPrintHandler((text) => {
       appendConsoleLog(text, vmRef.current?.currentLine ?? null);
     });
@@ -307,8 +401,22 @@ export function ArenaWorkspace() {
     setActiveLine(null);
     setVariables({});
     setFrame(captureWorldFrame(freshWorld));
+    if (isMissions) {
+      setMissionEval(
+        evaluateMissionProgress(activeMission, freshWorld, missionTrackerRef.current)
+      );
+    }
     return true;
-  }, [code, robotConfig, layout, clearConsoleLogs, appendConsoleLog, triggerCue]);
+  }, [
+    activeCode,
+    robotConfig,
+    activeLayout,
+    isMissions,
+    activeMission,
+    clearConsoleLogs,
+    appendConsoleLog,
+    triggerCue,
+  ]);
 
   const handleRunOrPause = useCallback(() => {
     if (simStatus === 'running') {
@@ -335,14 +443,27 @@ export function ArenaWorkspace() {
     setActiveLine(null);
     setVariables({});
     setRuntimeError(null);
+    setMissionBannerVisible(false);
+    missionTrackerRef.current = createMissionTracker();
+    missionCompletedThisRunRef.current = false;
     const freshWorld = new Physics2DWorld(
       robotConfig,
-      compileFieldToArenaConfig(layout, { infiniteBattery: true })
+      compileFieldToArenaConfig(activeLayout, { infiniteBattery: true })
     );
     worldRef.current = freshWorld;
     setFrame(captureWorldFrame(freshWorld));
+    if (isMissions) {
+      setMissionEval(
+        evaluateMissionProgress(activeMission, freshWorld, missionTrackerRef.current)
+      );
+    }
     triggerCue('click', '#0F766E');
-  }, [robotConfig, layout, triggerCue]);
+  }, [robotConfig, activeLayout, isMissions, activeMission, triggerCue]);
+
+  const handleOpenCad = useCallback(() => {
+    setActiveWorkspace('cad');
+    triggerCue('click', '#0F766E');
+  }, [setActiveWorkspace, triggerCue]);
 
   // Fixed-timestep rAF simulation loop
   useEffect(() => {
@@ -376,6 +497,9 @@ export function ArenaWorkspace() {
         latestLine = tickRes.currentLine;
 
         if (tickRes.status === 'completed') {
+          if (world.getTelemetry().elapsedTime < 0.08 && runUsedDriveRef.current) {
+            appendConsoleLog(t.editor.instantStopDriveTip, null);
+          }
           world.stopDrive();
           nextStatus = 'completed';
           break;
@@ -397,6 +521,10 @@ export function ArenaWorkspace() {
         setVariables(vm.getVariables());
         setFrame(captureWorldFrame(world));
         setAnimTimeSec((prev) => prev + steps * FIXED_DT);
+        syncMissionEvaluation(world, {
+          isSettled: nextStatus === 'completed' && !world.hasActiveSettleWork(),
+          allowComplete: true,
+        });
       }
 
       if (nextErr) setRuntimeError(nextErr);
@@ -413,7 +541,7 @@ export function ArenaWorkspace() {
 
     rafId = window.requestAnimationFrame(loop);
     return () => window.cancelAnimationFrame(rafId);
-  }, [simStatus, speedMultiplier]);
+  }, [simStatus, speedMultiplier, syncMissionEvaluation, appendConsoleLog, t.editor.instantStopDriveTip]);
 
   // Post-completion physics settle loop (lets launched projectiles, catapult reload,
   // ramp transfer balls, and braking motion finish smoothly after script EOF)
@@ -445,6 +573,8 @@ export function ArenaWorkspace() {
       if (stepped) {
         setFrame(captureWorldFrame(world));
         setAnimTimeSec((prev) => prev + steps * FIXED_DT);
+        const settledNow = !world.hasActiveSettleWork() || settleElapsed >= MAX_SETTLE_SEC;
+        syncMissionEvaluation(world, { isSettled: settledNow, allowComplete: true });
       }
 
       if (!world.hasActiveSettleWork() || settleElapsed >= MAX_SETTLE_SEC) {
@@ -457,7 +587,7 @@ export function ArenaWorkspace() {
 
     rafId = window.requestAnimationFrame(settleLoop);
     return () => window.cancelAnimationFrame(rafId);
-  }, [simStatus, isSettling, speedMultiplier]);
+  }, [simStatus, isSettling, speedMultiplier, syncMissionEvaluation]);
 
   // Global keyboard listener when Virtual Gamepad panel is open (skips text inputs/code editor)
   useEffect(() => {
@@ -622,12 +752,32 @@ export function ArenaWorkspace() {
 
   return (
     <div className="flex-1 min-h-0 w-full max-w-[1680px] mx-auto px-4 sm:px-5 py-3.5 flex flex-col lg:flex-row gap-4 lg:gap-5 lg:overflow-hidden">
-      {/* Left Column (~54%): Interactive 2D Sandbox Field + Simulation Controls + Field Setup Toolkit */}
+      {/* Left Column (~54%): Interactive 2D/3D Field + Simulation Controls + Setup/Mission Deck */}
       <div className="flex-1 lg:w-[54%] min-w-0 flex flex-col min-h-0">
         <section
-          aria-label={t.sandbox.title}
-          className="hw-panel rounded-2xl overflow-hidden flex flex-col flex-1 min-h-0"
+          aria-label={isMissions ? t.missions.arenaTitle : t.sandbox.title}
+          className="hw-panel rounded-2xl overflow-y-auto overflow-x-hidden hw-scrollbar flex flex-col flex-1 min-h-0"
         >
+          {/* Mission Header Bar (Missions Mode Only) */}
+          {isMissions && (
+            <MissionHeaderBar
+              activeMission={activeMission}
+              completedMissionIds={completedMissionIds}
+              onSelectMission={(id) => {
+                selectMission(id);
+                triggerCue('click', '#0F766E');
+              }}
+              onPrevMission={() => {
+                selectPrevMission();
+                triggerCue('click', '#0F766E');
+              }}
+              onNextMission={() => {
+                selectNextMission();
+                triggerCue('click', '#0F766E');
+              }}
+            />
+          )}
+
           {/* Top Simulation Control Strip */}
           <div className="px-3.5 py-2 bg-[#CFE0DB] border-b border-[#A6C9C1] flex flex-wrap items-center justify-between gap-2">
             {/* Run / Pause / Reset */}
@@ -700,28 +850,30 @@ export function ArenaWorkspace() {
                 <span>{t.sandbox.controls.trailOn}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !gamepadOpen;
-                  setGamepadOpen(next);
-                  if (!next && simStatus === 'idle') {
-                    worldRef.current.stopDrive();
-                  }
-                  triggerCue('click', '#0F766E');
-                }}
-                aria-pressed={gamepadOpen}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
-                  gamepadOpen
-                    ? 'bg-[#0F766E] text-white border-[#0B5B55]'
-                    : 'bg-[#F6FAF8] hover:bg-white text-[#4E6B66] border-[#B4D0C9]'
-                }`}
-              >
-                <Gamepad2 className="w-3 h-3" aria-hidden="true" />
-                <span>{t.sandbox.controls.gamepad}</span>
-              </button>
+              {!isMissions && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !gamepadOpen;
+                    setGamepadOpen(next);
+                    if (!next && simStatus === 'idle') {
+                      worldRef.current.stopDrive();
+                    }
+                    triggerCue('click', '#0F766E');
+                  }}
+                  aria-pressed={gamepadOpen}
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                    gamepadOpen
+                      ? 'bg-[#0F766E] text-white border-[#0B5B55]'
+                      : 'bg-[#F6FAF8] hover:bg-white text-[#4E6B66] border-[#B4D0C9]'
+                  }`}
+                >
+                  <Gamepad2 className="w-3 h-3" aria-hidden="true" />
+                  <span>{t.sandbox.controls.gamepad}</span>
+                </button>
+              )}
 
-              {layout.elements.length > 0 && simStatus === 'idle' && (
+              {!isMissions && activeLayout.elements.length > 0 && simStatus === 'idle' && (
                 <button
                   type="button"
                   onClick={clearElements}
@@ -735,18 +887,35 @@ export function ArenaWorkspace() {
           </div>
 
           {/* 3D FTCSim-Style Competition Field Viewport (with 2D Canvas fallback) */}
-          <ArenaViewport3D
-            world={worldRef.current}
-            robotConfig={robotConfig}
-            simStatus={simStatus}
-            robotSnapshot={frame.robotSnapshot}
-            sensorReadings={frame.sensorReadings}
-            objects={frame.objects}
-            projectiles={frame.projectiles}
-            ghostTrail={frame.ghostTrail}
-            goalScores={frame.goalScores}
-            animTimeSec={animTimeSec}
-          />
+          <div className="relative flex-1 min-h-[360px] flex flex-col">
+            <ArenaViewport3D
+              world={worldRef.current}
+              robotConfig={robotConfig}
+              simStatus={simStatus}
+              robotSnapshot={frame.robotSnapshot}
+              sensorReadings={frame.sensorReadings}
+              objects={frame.objects}
+              projectiles={frame.projectiles}
+              ghostTrail={frame.ghostTrail}
+              goalScores={frame.goalScores}
+              animTimeSec={animTimeSec}
+              layoutOverride={isMissions ? activeLayout : undefined}
+              readOnly={isMissions}
+            />
+
+            {isMissions && missionBannerVisible && (
+              <MissionCompleteBanner
+                mission={activeMission}
+                completedCount={completedMissionIds.length}
+                elapsedTimeSec={frame.telemetry.elapsedTime}
+                onReplay={handleReset}
+                onNextMission={() => {
+                  selectNextMission();
+                  triggerCue('click', '#0F766E');
+                }}
+              />
+            )}
+          </div>
 
           {/* Live Sensor & Mechanism Telemetry */}
           <TelemetryStrip
@@ -758,8 +927,8 @@ export function ArenaWorkspace() {
             totalScored={totalScored}
           />
 
-          {/* Interactive Virtual & Hardware Gamepad Bar */}
-          {gamepadOpen && (
+          {/* Interactive Virtual & Hardware Gamepad Bar (Sandbox only) */}
+          {!isMissions && gamepadOpen && (
             <GamepadPanel
               robotConfig={robotConfig}
               activeKeys={activeGamepadKeys}
@@ -769,8 +938,18 @@ export function ArenaWorkspace() {
             />
           )}
 
-          {/* Full Practice Element Setup Toolkit */}
-          <FieldToolkitBar disabled={simStatus !== 'idle'} />
+          {/* Bottom Deck: Mission Objectives & Parts OR Sandbox Field Setup Toolkit */}
+          {isMissions ? (
+            <MissionBriefDeck
+              mission={activeMission}
+              evaluation={missionEval}
+              robotConfig={robotConfig}
+              hardwareReadiness={hardwareReadiness}
+              onOpenCad={handleOpenCad}
+            />
+          ) : (
+            <FieldToolkitBar disabled={simStatus !== 'idle'} />
+          )}
         </section>
       </div>
 
@@ -782,6 +961,15 @@ export function ArenaWorkspace() {
           runtimeError={runtimeError}
           variables={variables}
           onRunShortcut={handleRunOrPause}
+          codeOverride={isMissions ? activeCode : undefined}
+          onCodeChange={
+            isMissions ? (next) => setMissionCode(activeMission.id, next) : undefined
+          }
+          onLoadStarter={
+            isMissions ? () => loadStarterCode(activeMission.id, locale) : undefined
+          }
+          starterTitleOverride={isMissions ? t.missions.starterTitle : undefined}
+          editorResetKey={isMissions ? activeMission.id : 'sandbox'}
         />
       </div>
     </div>

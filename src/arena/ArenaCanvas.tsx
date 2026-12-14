@@ -25,6 +25,7 @@ import {
   hitTestFieldElement,
   snapAngleRad,
   snapCoordinate,
+  type FieldLayout,
 } from './fieldTypes';
 
 export interface ArenaCanvasProps {
@@ -38,6 +39,8 @@ export interface ArenaCanvasProps {
   readonly ghostTrail: readonly GhostWaypoint[];
   readonly goalScores: Readonly<Record<string, number>>;
   readonly animTimeSec: number;
+  readonly layoutOverride?: FieldLayout;
+  readonly readOnly?: boolean;
 }
 
 type DragMode =
@@ -81,6 +84,8 @@ export function ArenaCanvas({
   ghostTrail,
   goalScores,
   animTimeSec,
+  layoutOverride,
+  readOnly = false,
 }: ArenaCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -94,7 +99,7 @@ export function ArenaCanvas({
   const t = getTranslations(locale);
 
   const {
-    layout,
+    layout: sandboxLayout,
     selectedElementId,
     robotSelected,
     placementTool,
@@ -114,7 +119,8 @@ export function ArenaCanvas({
     rotatePlacement,
   } = useSandboxStore();
 
-  const isEditable = simStatus === 'idle';
+  const layout = layoutOverride ?? sandboxLayout;
+  const isEditable = !readOnly && simStatus === 'idle';
 
   // ResizeObserver for crisp square field scaling
   useEffect(() => {
@@ -166,9 +172,9 @@ export function ArenaCanvas({
       goalScores,
       showTrail,
       isEditable,
-      selectedElementId,
-      robotSelected,
-      hoverGhost,
+      selectedElementId: isEditable ? selectedElementId : null,
+      robotSelected: isEditable && robotSelected,
+      hoverGhost: readOnly ? null : hoverGhost,
       animTimeSec,
     });
   }, [

@@ -259,6 +259,8 @@ export function ArenaViewport3D(props: ArenaCanvasProps) {
     projectiles,
     ghostTrail,
     goalScores,
+    layoutOverride,
+    readOnly = false,
   } = props;
 
   const { locale, soundEnabled, visualFirstMode, emitVisualCue } = useStudioStore();
@@ -285,7 +287,7 @@ export function ArenaViewport3D(props: ArenaCanvasProps) {
   const downClientRef = useRef<{ x: number; y: number } | null>(null);
 
   const {
-    layout,
+    layout: sandboxLayout,
     selectedElementId,
     robotSelected,
     placementTool,
@@ -305,7 +307,8 @@ export function ArenaViewport3D(props: ArenaCanvasProps) {
     rotatePlacement,
   } = useSandboxStore();
 
-  const isEditable = simStatus === 'idle';
+  const layout = layoutOverride ?? sandboxLayout;
+  const isEditable = !readOnly && simStatus === 'idle';
 
   // Safety listener in case pointer is released outside canvas
   useEffect(() => {
@@ -835,10 +838,10 @@ export function ArenaViewport3D(props: ArenaCanvasProps) {
             goalScores={goalScores}
             showTrail={showTrail}
             isEditable={isEditable}
-            selectedElementId={selectedElementId}
-            robotSelected={robotSelected}
-            hoverGhost={hoverGhost}
-            dragBlockedPos={dragBlocked}
+            selectedElementId={isEditable ? selectedElementId : null}
+            robotSelected={isEditable && robotSelected}
+            hoverGhost={isEditable ? hoverGhost : null}
+            dragBlockedPos={isEditable ? dragBlocked : null}
           />
 
           {/* Invisible Ground Raycast Plane for Placement & Dragging */}
@@ -857,7 +860,7 @@ export function ArenaViewport3D(props: ArenaCanvasProps) {
           <ArenaCameraRig
             preset={cameraPreset}
             requestSeq={0}
-            orbitEnabled={!isDragging && !placementTool}
+            orbitEnabled={!isDragging && (!isEditable || !placementTool)}
             robot3D={robot3D}
             onUserOrbit={() => {
               if (cameraPreset === 'follow') setCameraPreset('iso3d');
