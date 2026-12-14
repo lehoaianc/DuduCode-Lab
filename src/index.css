@@ -58,6 +58,16 @@
   color: #0F172A;
 }
 
+.pb-code-textarea::selection {
+  color: transparent !important;
+  background-color: rgba(15, 118, 110, 0.24);
+}
+
+.pb-code-textarea-dark::selection {
+  color: transparent !important;
+  background-color: rgba(251, 191, 36, 0.32);
+}
+
 .font-display {
   font-family: var(--font-display);
 }
@@ -117,6 +127,16 @@
   background-color: #EAE6DC;
 }
 
+.hw-drafting-surface {
+  background-color: #EAE6DC;
+  background-image:
+    linear-gradient(to right, rgba(15, 118, 110, 0.085) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 118, 110, 0.085) 1px, transparent 1px),
+    linear-gradient(to right, rgba(15, 118, 110, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 118, 110, 0.045) 1px, transparent 1px);
+  background-size: 112px 112px, 112px 112px, 28px 28px, 28px 28px;
+}
+
 .hw-panel {
   background-color: #DDEBE7;
   border: 1.5px solid #A6C9C1;
@@ -163,6 +183,7 @@
 
 .hw-scrollbar::-webkit-scrollbar {
   width: 6px;
+  height: 6px;
 }
 
 .hw-scrollbar::-webkit-scrollbar-track {
@@ -176,6 +197,22 @@
 
 .hw-scrollbar::-webkit-scrollbar-thumb:hover {
   background-color: rgba(24, 24, 27, 0.30);
+}
+
+.hw-scrollbar-dark {
+  scrollbar-color: rgba(207, 250, 254, 0.25) transparent;
+}
+
+.hw-scrollbar-dark::-webkit-scrollbar-thumb {
+  background-color: rgba(207, 250, 254, 0.24);
+}
+
+.hw-scrollbar-dark::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(207, 250, 254, 0.38);
+}
+
+.hw-scrollbar-dark::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {
