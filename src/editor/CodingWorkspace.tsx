@@ -28,6 +28,11 @@ export interface CodingWorkspaceProps {
   } | null;
   readonly variables: Readonly<Record<string, RuntimeValue>>;
   readonly onRunShortcut: () => void;
+  readonly codeOverride?: string;
+  readonly onCodeChange?: (next: string) => void;
+  readonly onLoadStarter?: () => void;
+  readonly starterTitleOverride?: string;
+  readonly editorResetKey?: string;
 }
 
 export function CodingWorkspace({
@@ -36,6 +41,11 @@ export function CodingWorkspace({
   runtimeError,
   variables,
   onRunShortcut,
+  codeOverride,
+  onCodeChange,
+  onLoadStarter,
+  starterTitleOverride,
+  editorResetKey,
 }: CodingWorkspaceProps) {
   const editorRef = useRef<PythonCodeEditorHandle>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -46,7 +56,9 @@ export function CodingWorkspace({
   >(null);
 
   const { locale, codeTheme, toggleCodeTheme } = useStudioStore();
-  const { code, setCode, consoleLogs, clearConsoleLogs } = useSandboxStore();
+  const { code: sandboxCode, setCode: setSandboxCode, consoleLogs, clearConsoleLogs } =
+    useSandboxStore();
+  const code = codeOverride ?? sandboxCode;
   const t = getTranslations(locale);
 
   useEffect(() => {
@@ -151,8 +163,14 @@ export function CodingWorkspace({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setCode(generateStarterCode(robotConfig, locale), false)}
-            title={t.editor.loadStarterTitle}
+            onClick={() => {
+              if (onLoadStarter) {
+                onLoadStarter();
+              } else {
+                setSandboxCode(generateStarterCode(robotConfig, locale), false);
+              }
+            }}
+            title={starterTitleOverride ?? t.editor.loadStarterTitle}
             className="hw-keycap inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#F6FAF8] hover:bg-white text-[#0F766E] border border-[#B4D0C9] border-b-[2px] border-b-[#97BCB3] cursor-pointer"
           >
             <RefreshCw className="w-3 h-3" aria-hidden="true" />
@@ -186,18 +204,25 @@ export function CodingWorkspace({
 
       {/* Python Code Editor */}
       <div
-        className={`flex flex-col min-h-[190px] ${
-          commandsHidden ? 'flex-1' : 'max-h-[38%] shrink-0'
+        className={`flex flex-col overflow-hidden ${
+          commandsHidden ? 'flex-1 min-h-[180px]' : 'h-[38%] min-h-[150px] max-h-[280px] shrink-0'
         }`}
       >
         <PythonCodeEditor
           ref={editorRef}
           value={code}
-          onChange={(next) => setCode(next, true)}
+          onChange={(next) => {
+            if (onCodeChange) {
+              onCodeChange(next);
+            } else {
+              setSandboxCode(next, true);
+            }
+          }}
           theme={codeTheme}
           activeLine={activeLine}
           errorLines={errorLines}
           onRunShortcut={onRunShortcut}
+          resetKey={editorResetKey}
         />
       </div>
 

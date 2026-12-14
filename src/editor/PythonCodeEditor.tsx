@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -20,6 +21,7 @@ export interface PythonCodeEditorProps {
   readonly errorLines: readonly number[];
   readonly onRunShortcut?: () => void;
   readonly readOnly?: boolean;
+  readonly resetKey?: string;
 }
 
 const KEYWORDS = new Set([
@@ -61,7 +63,7 @@ const TOKEN_REGEX =
   /(#.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/gm;
 
 function highlightLine(lineText: string, theme: CodeEditorTheme): ReactNode[] {
-  if (lineText.length === 0) return [' '];
+  if (lineText.length === 0) return ['\u00A0'];
   const nodes: ReactNode[] = [];
   let lastIdx = 0;
   TOKEN_REGEX.lastIndex = 0;
@@ -80,11 +82,11 @@ function highlightLine(lineText: string, theme: CodeEditorTheme): ReactNode[] {
     } else if (/^\d/.test(token)) {
       className = theme === 'dark' ? 'text-[#FDE68A]' : 'text-[#B45309]';
     } else if (KEYWORDS.has(token)) {
-      className = theme === 'dark' ? 'text-[#FDBA74] font-semibold' : 'text-[#C2410C] font-semibold';
+      className = theme === 'dark' ? 'text-[#FDBA74]' : 'text-[#C2410C]';
     } else if (BUILTINS.has(token)) {
-      className = theme === 'dark' ? 'text-[#67E8F9]' : 'text-[#0F766E] font-semibold';
+      className = theme === 'dark' ? 'text-[#67E8F9]' : 'text-[#0F766E]';
     } else if (NAMESPACES.has(token)) {
-      className = theme === 'dark' ? 'text-[#93C5FD] font-semibold' : 'text-[#1D4ED8] font-semibold';
+      className = theme === 'dark' ? 'text-[#93C5FD]' : 'text-[#1D4ED8]';
     }
 
     nodes.push(
@@ -107,27 +109,21 @@ function highlightLine(lineText: string, theme: CodeEditorTheme): ReactNode[] {
 
 export const PythonCodeEditor = forwardRef<PythonCodeEditorHandle, PythonCodeEditorProps>(
   function PythonCodeEditor(
-    { value, onChange, theme, activeLine, errorLines, onRunShortcut, readOnly = false },
+    { value, onChange, theme, activeLine, errorLines, onRunShortcut, readOnly = false, resetKey },
     ref
   ) {
     const textareaRef = useRef<HTMLTextAreaElement>(null);
-    const highlightRef = useRef<HTMLPreElement>(null);
-    const gutterRef = useRef<HTMLDivElement>(null);
+    const scrollRef = useRef<HTMLDivElement>(null);
 
     const lines = useMemo(() => value.split('\n'), [value]);
     const errorSet = useMemo(() => new Set(errorLines), [errorLines]);
 
-    const syncScroll = () => {
-      const ta = textareaRef.current;
-      if (!ta) return;
-      if (highlightRef.current) {
-        highlightRef.current.scrollTop = ta.scrollTop;
-        highlightRef.current.scrollLeft = ta.scrollLeft;
-      }
-      if (gutterRef.current) {
-        gutterRef.current.scrollTop = ta.scrollTop;
-      }
-    };
+    useEffect(() => {
+      const scroller = scrollRef.current;
+      if (!scroller) return;
+      scroller.scrollTop = 0;
+      scroller.scrollLeft = 0;
+    }, [resetKey]);
 
     useImperativeHandle(ref, () => ({
       insertSnippet: (snippet: string) => {
@@ -175,7 +171,6 @@ export const PythonCodeEditor = forwardRef<PythonCodeEditorHandle, PythonCodeEdi
           if (!el) return;
           el.focus();
           el.setSelectionRange(nextCursor, nextCursor);
-          syncScroll();
         });
       },
 
@@ -189,9 +184,9 @@ export const PythonCodeEditor = forwardRef<PythonCodeEditorHandle, PythonCodeEdi
         }
         ta.focus();
         ta.setSelectionRange(offset, offset + lines[targetIdx].length);
-        const targetScroll = Math.max(0, targetIdx * 21 - 42);
-        ta.scrollTop = targetScroll;
-        syncScroll();
+        if (scrollRef.current) {
+          scrollRef.current.scrollTop = Math.max(0, targetIdx * 21 - 42);
+        }
       },
     }));
 
@@ -243,7 +238,6 @@ export const PythonCodeEditor = forwardRef<PythonCodeEditorHandle, PythonCodeEdi
         requestAnimationFrame(() => {
           const pos = start + insertion.length;
           ta.setSelectionRange(pos, pos);
-          syncScroll();
         });
       }
     };
@@ -252,91 +246,99 @@ export const PythonCodeEditor = forwardRef<PythonCodeEditorHandle, PythonCodeEdi
 
     return (
       <div
-        className={`relative flex flex-1 min-h-[175px] overflow-hidden font-code text-[13px] leading-[21px] ${
+        className={`relative flex flex-1 min-h-0 h-full overflow-hidden font-code text-[13px] leading-[21px] ${
           isDark ? 'bg-[#163038] text-[#ECFDF5]' : 'bg-[#F6FAF8] text-[#132A27]'
         }`}
       >
-        {/* Line Number Gutter */}
         <div
-          ref={gutterRef}
-          aria-hidden="true"
-          className={`w-10 shrink-0 py-2.5 pr-2 text-right select-none overflow-hidden border-r tabular-nums ${
-            isDark
-              ? 'bg-[#11262D] text-[#6FA29A] border-[#1F424C]'
-              : 'bg-[#E8F1EE] text-[#4E6B66] border-[#C6DBD5]'
+          ref={scrollRef}
+          className={`flex-1 min-h-0 min-w-0 overflow-auto hw-scrollbar ${
+            isDark ? 'hw-scrollbar-dark' : ''
           }`}
         >
-          {lines.map((_, idx) => {
-            const lineNum = idx + 1;
-            const isAct = activeLine === lineNum;
-            const isErr = errorSet.has(lineNum);
-            return (
-              <div
-                key={lineNum}
-                className={`h-[21px] pr-1 ${
-                  isErr
-                    ? 'text-[#EF4444] font-bold'
-                    : isAct
-                      ? isDark
-                        ? 'text-[#FBBF24] font-bold'
-                        : 'text-[#0F766E] font-bold'
-                      : ''
-                }`}
+          <div className="flex min-w-full min-h-full items-stretch">
+            {/* Sticky Line Number Gutter */}
+            <div
+              aria-hidden="true"
+              className={`sticky left-0 z-20 w-10 shrink-0 py-2.5 pr-2 text-right select-none border-r tabular-nums ${
+                isDark
+                  ? 'bg-[#11262D] text-[#6FA29A] border-[#1F424C]'
+                  : 'bg-[#E8F1EE] text-[#4E6B66] border-[#C6DBD5]'
+              }`}
+            >
+              {lines.map((_, idx) => {
+                const lineNum = idx + 1;
+                const isAct = activeLine === lineNum;
+                const isErr = errorSet.has(lineNum);
+                return (
+                  <div
+                    key={lineNum}
+                    className={`h-[21px] pr-1 ${
+                      isErr
+                        ? 'text-[#EF4444] font-bold'
+                        : isAct
+                          ? isDark
+                            ? 'text-[#FBBF24] font-bold'
+                            : 'text-[#0F766E] font-bold'
+                          : ''
+                    }`}
+                  >
+                    {lineNum}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Single-Grid Synchronized Highlight Overlay + Editable Textarea */}
+            <div className="grid flex-1 min-w-0">
+              <pre
+                aria-hidden="true"
+                className="col-start-1 row-start-1 pointer-events-none m-0 py-2.5 px-3 whitespace-pre font-code text-[13px] leading-[21px] tracking-normal [tab-size:4] select-none"
               >
-                {lineNum}
-              </div>
-            );
-          })}
-        </div>
+                {lines.map((lineText, idx) => {
+                  const lineNum = idx + 1;
+                  const isAct = activeLine === lineNum;
+                  const isErr = errorSet.has(lineNum);
+                  return (
+                    <div
+                      key={lineNum}
+                      className={`h-[21px] -mx-3 px-3 ${
+                        isErr
+                          ? isDark
+                            ? 'bg-[#EF4444]/20'
+                            : 'bg-[#FEE2E2]/80'
+                          : isAct
+                            ? isDark
+                              ? 'bg-[#FBBF24]/20 shadow-[inset_2px_0_0_#FBBF24]'
+                              : 'bg-[#0F766E]/12 shadow-[inset_2px_0_0_#0F766E]'
+                            : ''
+                      }`}
+                    >
+                      {highlightLine(lineText, theme)}
+                    </div>
+                  );
+                })}
+              </pre>
 
-        {/* Synchronized Highlight Overlay + Editable Textarea */}
-        <div className="relative flex-1 min-w-0 overflow-hidden">
-          <pre
-            ref={highlightRef}
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 m-0 py-2.5 px-3 overflow-hidden whitespace-pre font-code text-[13px] leading-[21px]"
-          >
-            {lines.map((lineText, idx) => {
-              const lineNum = idx + 1;
-              const isAct = activeLine === lineNum;
-              const isErr = errorSet.has(lineNum);
-              return (
-                <div
-                  key={lineNum}
-                  className={`min-h-[21px] -mx-3 px-3 ${
-                    isErr
-                      ? isDark
-                        ? 'bg-[#EF4444]/20'
-                        : 'bg-[#FEE2E2]/80'
-                      : isAct
-                        ? isDark
-                          ? 'bg-[#FBBF24]/20 border-l-2 border-[#FBBF24]'
-                          : 'bg-[#0F766E]/12 border-l-2 border-[#0F766E]'
-                        : ''
-                  }`}
-                >
-                  {highlightLine(lineText, theme)}
-                </div>
-              );
-            })}
-          </pre>
-
-          <textarea
-            ref={textareaRef}
-            value={value}
-            readOnly={readOnly}
-            onChange={(e) => onChange(e.target.value)}
-            onScroll={syncScroll}
-            onKeyDown={handleKeyDown}
-            spellCheck={false}
-            autoCapitalize="off"
-            autoComplete="off"
-            autoCorrect="off"
-            aria-label="Python code editor"
-            className={`relative z-10 w-full h-full resize-none bg-transparent py-2.5 px-3 font-code text-[13px] leading-[21px] whitespace-pre overflow-auto outline-none text-transparent ${
-              isDark ? 'caret-[#FBBF24]' : 'caret-[#0F766E]'
-            }`}
-          />
+              <textarea
+                ref={textareaRef}
+                value={value}
+                readOnly={readOnly}
+                onChange={(e) => onChange(e.target.value)}
+                onKeyDown={handleKeyDown}
+                spellCheck={false}
+                autoCapitalize="off"
+                autoComplete="off"
+                autoCorrect="off"
+                aria-label="Python code editor"
+                className={`col-start-1 row-start-1 relative z-10 w-full h-full min-h-full m-0 border-0 resize-none overflow-hidden bg-transparent py-2.5 px-3 font-code text-[13px] leading-[21px] tracking-normal [tab-size:4] whitespace-pre outline-none text-transparent ${
+                  isDark
+                    ? 'pb-code-textarea-dark caret-[#FBBF24]'
+                    : 'pb-code-textarea caret-[#0F766E]'
+                }`}
+              />
+            </div>
+          </div>
         </div>
       </div>
     );

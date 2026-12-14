@@ -53,7 +53,7 @@ export function getCommandGroupsForRobot(config: RobotConfig, locale: Locale): C
     {
       id: 'wheels.drive',
       label: 'wheels.drive(speed)',
-      snippet: 'wheels.drive(80)',
+      snippet: 'wheels.drive(80)\nwait(1.0)\nwheels.drive(0)',
       paramHint: pick(locale, { en: '% power (-100 to 100)', vi: '% công suất (-100 đến 100)' }),
       description: pick(locale, {
         en: 'Drive at % motor power continuously (follow with wait() to set duration).',
@@ -86,7 +86,7 @@ export function getCommandGroupsForRobot(config: RobotConfig, locale: Locale): C
     driveCommands.push({
       id: 'wheels.strafe',
       label: 'wheels.strafe(speed)',
-      snippet: 'wheels.strafe(60)',
+      snippet: 'wheels.strafe(60)\nwait(1.0)\nwheels.strafe(0)',
       paramHint: pick(locale, { en: '-100 left, +100 right', vi: '-100 trái, +100 phải' }),
       description: pick(locale, {
         en: 'Slide sideways without turning (Mecanum only).',
