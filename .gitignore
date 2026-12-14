@@ -9,6 +9,7 @@ dist-ssr/
 # Environment files
 .env
 .env.*
+.env*
 
 # Logs
 npm-debug.log*
@@ -33,8 +34,8 @@ Thumbs.db
 # Coverage & Test artifacts
 coverage/
 
-# Local agent configuration
+# Local agent & Vercel config
 .agents/
 docs/superpowers/
 skills-lock.json
-
+.vercel
