@@ -8,12 +8,15 @@ export const vi: TranslationDictionary = {
   },
   nav: {
     cad: 'Xưởng Thiết Kế 3D',
+    cadTab: '3D CAD',
     arena: 'Sân Mô Phỏng 2D',
     sandbox: 'Sandbox',
+    missions: 'Nhiệm vụ',
     practice: 'Thực hành',
     soon: 'Sắp có',
     blocks: 'Khối lệnh',
     python: 'Python',
+    homeAria: 'Quay về Trang chủ',
   },
   accessibility: {
     soundOn: 'Bật âm',
@@ -451,6 +454,8 @@ export const vi: TranslationDictionary = {
     mountPartAction: 'Gắn {part}',
     clearConsole: 'Xóa',
     emptyConsole: 'Kết quả từ lệnh print() sẽ hiển thị ở đây khi chạy chương trình.',
+    instantStopDriveTip:
+      'Gợi ý: wheels.drive() / wheels.strafe() chỉ đặt tốc độ động cơ — hãy thêm wait(1.0) ở dòng dưới để robot chạy tiếp.',
     tabs: {
       problems: 'Debug',
       console: 'Console',
@@ -473,5 +478,53 @@ export const vi: TranslationDictionary = {
       download: 'Tải .java',
       close: 'Đóng',
     },
+  },
+  missions: {
+    arenaTitle: 'Sân Nhiệm Vụ',
+    selectorAria: 'Chọn nhiệm vụ',
+    selectorTitle: 'Nhiệm vụ',
+    prevMission: 'Nhiệm vụ trước',
+    nextMission: 'Nhiệm vụ tiếp theo',
+    difficulty: {
+      beginner: 'Cơ bản',
+      intermediate: 'Trung cấp',
+      advanced: 'Nâng cao',
+    },
+    hardware: {
+      openCad: 'Xưởng 3D',
+      partsLabel: 'Linh kiện',
+    },
+    objectivesHeading: 'Mục tiêu',
+    hintShow: 'Gợi ý',
+    hintTitle: 'Gợi ý nhiệm vụ',
+    starterTitle: 'Nạp code mẫu khởi đầu cho nhiệm vụ này',
+    completeBanner: {
+      title: 'Hoàn Thành Nhiệm Vụ!',
+      allClearedTitle: 'Hoàn Thành Cả 10 Nhiệm Vụ!',
+      timeLabel: 'Thời gian',
+      replay: 'Chạy lại',
+      nextMission: 'Nhiệm vụ kế tiếp',
+    },
+  },
+  home: {
+    eyebrow: 'ROBOTICS 3D & PYTHON',
+    subtitle: 'Lắp ráp robot mô-đun 3D, chinh phục nhiệm vụ và lập trình Python.',
+    specs: {
+      parts: '18 LINH KIỆN',
+      missions: '10 NHIỆM VỤ',
+      field: 'SÂN 360×360 CM',
+    },
+    launchers: {
+      cad: 'Lắp khung xe, bánh truyền động, cơ cấu & cảm biến',
+      missions: 'Chinh phục 10 nhiệm vụ lập trình robot từ dễ đến khó',
+      sandbox: 'Thử nghiệm tự do trên sân vật lý 360×360 cm',
+    },
+    presets: {
+      scout: 'Trinh sát',
+      launcher: 'Máy bắn',
+      lifter: 'Thang nâng',
+    },
+    fallbackTitle: 'Xem Robot 3D trên trình duyệt hỗ trợ WebGL',
+    github: 'GitHub',
   },
 };

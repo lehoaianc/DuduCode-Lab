@@ -6,12 +6,15 @@ export const en = {
   },
   nav: {
     cad: '3D CAD',
+    cadTab: '3D CAD',
     arena: '2D Arena',
     sandbox: 'Sandbox',
+    missions: 'Missions',
     practice: 'Practice',
     soon: 'Soon',
     blocks: 'Blocks',
     python: 'Python',
+    homeAria: 'Return to Home',
   },
   accessibility: {
     soundOn: 'Sound On',
@@ -449,6 +452,8 @@ export const en = {
     mountPartAction: 'Mount {part}',
     clearConsole: 'Clear',
     emptyConsole: 'Output from print() will appear here when you run your code.',
+    instantStopDriveTip:
+      'Tip: wheels.drive() / wheels.strafe() set motor speed — add wait(1.0) on the next line so the robot keeps moving.',
     tabs: {
       problems: 'Debug',
       console: 'Console',
@@ -472,6 +477,54 @@ export const en = {
       close: 'Close',
     },
   },
+  missions: {
+    arenaTitle: 'Mission Arena',
+    selectorAria: 'Select mission',
+    selectorTitle: 'Missions',
+    prevMission: 'Previous mission',
+    nextMission: 'Next mission',
+    difficulty: {
+      beginner: 'Beginner',
+      intermediate: 'Intermediate',
+      advanced: 'Advanced',
+    },
+    hardware: {
+      openCad: '3D CAD',
+      partsLabel: 'Parts',
+    },
+    objectivesHeading: 'Objectives',
+    hintShow: 'Hint',
+    hintTitle: 'Mission Hint',
+    starterTitle: 'Load starter code for this mission',
+    completeBanner: {
+      title: 'Mission Complete!',
+      allClearedTitle: 'All 10 Missions Complete!',
+      timeLabel: 'Time',
+      replay: 'Replay',
+      nextMission: 'Next Mission',
+    },
+  },
+  home: {
+    eyebrow: '3D ROBOTICS & PYTHON',
+    subtitle: 'Build modular robots in 3D, solve guided missions, and code in Python.',
+    specs: {
+      parts: '18 PARTS',
+      missions: '10 MISSIONS',
+      field: '360×360 CM FIELD',
+    },
+    launchers: {
+      cad: 'Assemble chassis, wheels, tools & sensors',
+      missions: 'Solve 10 step-by-step robotics challenges',
+      sandbox: 'Test freely on a 360×360 cm physics field',
+    },
+    presets: {
+      scout: 'Scout',
+      launcher: 'Launcher',
+      lifter: 'Lifter',
+    },
+    fallbackTitle: '3D Preview Ready in WebGL Browsers',
+    github: 'GitHub',
+  },
 } as const;
 
 export type PartCardCopy = {
@@ -489,12 +542,15 @@ export type TranslationDictionary = {
   };
   nav: {
     cad: string;
+    cadTab: string;
     arena: string;
     sandbox: string;
+    missions: string;
     practice: string;
     soon: string;
     blocks: string;
     python: string;
+    homeAria: string;
   };
   accessibility: {
     soundOn: string;
@@ -806,6 +862,7 @@ export type TranslationDictionary = {
     mountPartAction: string;
     clearConsole: string;
     emptyConsole: string;
+    instantStopDriveTip: string;
     tabs: {
       problems: string;
       console: string;
@@ -828,5 +885,53 @@ export type TranslationDictionary = {
       download: string;
       close: string;
     };
+  };
+  missions: {
+    arenaTitle: string;
+    selectorAria: string;
+    selectorTitle: string;
+    prevMission: string;
+    nextMission: string;
+    difficulty: {
+      beginner: string;
+      intermediate: string;
+      advanced: string;
+    };
+    hardware: {
+      openCad: string;
+      partsLabel: string;
+    };
+    objectivesHeading: string;
+    hintShow: string;
+    hintTitle: string;
+    starterTitle: string;
+    completeBanner: {
+      title: string;
+      allClearedTitle: string;
+      timeLabel: string;
+      replay: string;
+      nextMission: string;
+    };
+  };
+  home: {
+    eyebrow: string;
+    subtitle: string;
+    specs: {
+      parts: string;
+      missions: string;
+      field: string;
+    };
+    launchers: {
+      cad: string;
+      missions: string;
+      sandbox: string;
+    };
+    presets: {
+      scout: string;
+      launcher: string;
+      lifter: string;
+    };
+    fallbackTitle: string;
+    github: string;
   };
 };
