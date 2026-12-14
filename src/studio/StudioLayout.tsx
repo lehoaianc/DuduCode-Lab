@@ -1,14 +1,15 @@
 import {
   Box,
-  Cpu,
   Globe,
   Grid2x2,
+  Home,
   Trophy,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { ArenaWorkspace } from '../arena';
 import { CadGarageWorkspace } from '../cad';
+import { HomeLandingPage } from '../home';
 import { getTranslations } from '../i18n';
 import { useStudioStore } from '../store/studioStore';
 import { playSynthCue } from '../utils/audioCue';
@@ -34,26 +35,40 @@ export function StudioLayout() {
     emitVisualCue(color);
   };
 
+  const isHome = activeWorkspace === 'home';
   const isCad = activeWorkspace === 'cad';
   const isSandbox = activeWorkspace === 'arena' && arenaMode === 'sandbox';
+  const isMissions = activeWorkspace === 'arena' && arenaMode === 'missions';
 
   return (
     <div className="w-full hw-canvas-bg font-studio text-[#132A27] flex flex-col min-h-screen lg:h-screen lg:overflow-hidden">
       {/* Sleek Deep Studio Teal Header (~60px) */}
-      <header className="min-h-[60px] sticky top-0 z-30 bg-[#0F766E] text-white border-b-2 border-[#0B5B55] shadow-[0_2px_10px_-3px_rgba(15,118,110,0.35)]">
+      <header className="min-h-[60px] shrink-0 sticky top-0 z-30 bg-[#0F766E] text-white border-b-2 border-[#0B5B55] shadow-[0_2px_10px_-3px_rgba(15,118,110,0.35)]">
         <div className="max-w-[1680px] mx-auto px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
-          {/* Left: Amber-Gold DuduCode Emblem + Crisp White Title */}
-          <div className="flex items-center gap-3 min-w-0">
+          {/* Left: Clickable House Icon + DuduCode Lab Home Brand Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveWorkspace('home');
+              triggerCue('click', '#FBBF24');
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
+            aria-label={t.nav.homeAria}
+            title={t.nav.homeAria}
+            className="flex items-center gap-3 min-w-0 cursor-pointer rounded-xl pr-2 py-0.5 hover:bg-white/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          >
             <div className="w-9 h-9 rounded-xl bg-[#FBBF24] text-[#0B5B55] border border-[#D97706] border-b-[3px] flex items-center justify-center shadow-xs shrink-0">
-              <Cpu className="w-5 h-5" aria-hidden="true" />
+              <Home className="w-5 h-5" aria-hidden="true" />
             </div>
 
             <h1 className="font-heading text-base sm:text-lg font-extrabold tracking-tight text-white whitespace-nowrap">
               {t.app.name}
             </h1>
-          </div>
+          </button>
 
-          {/* Center: Recessed Dark-Teal Mode Switch (3D CAD | Sandbox | Practice) */}
+          {/* Center: Recessed Dark-Teal Mode Switch (3D CAD | Missions | Sandbox) */}
           <div
             role="tablist"
             aria-label="Workspace mode"
@@ -74,7 +89,26 @@ export function StudioLayout() {
               }`}
             >
               <Box className="w-4 h-4" aria-hidden="true" />
-              <span>{t.nav.cad}</span>
+              <span>{t.nav.cadTab}</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isMissions}
+              onClick={() => {
+                setArenaMode('missions');
+                setActiveWorkspace('arena');
+                triggerCue('click', '#0F766E');
+              }}
+              className={`hw-keycap inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-[13px] font-bold whitespace-nowrap cursor-pointer border-b-[2px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                isMissions
+                  ? 'bg-[#F6FAF8] text-[#0F766E] border-[#99F6E4] shadow-xs'
+                  : 'bg-transparent border-transparent text-teal-100 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              <Trophy className="w-4 h-4" aria-hidden="true" />
+              <span>{t.nav.missions}</span>
             </button>
 
             <button
@@ -95,50 +129,37 @@ export function StudioLayout() {
               <Grid2x2 className="w-4 h-4" aria-hidden="true" />
               <span>{t.nav.sandbox}</span>
             </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={false}
-              disabled
-              title={`${t.nav.practice} (${t.nav.soon})`}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[13px] font-bold whitespace-nowrap text-teal-100/55 cursor-not-allowed"
-            >
-              <Trophy className="w-4 h-4" aria-hidden="true" />
-              <span>{t.nav.practice}</span>
-              <span className="font-code text-[10px] uppercase tracking-wider px-1.5 py-0 rounded bg-white/10 text-teal-100/80">
-                {t.nav.soon}
-              </span>
-            </button>
           </div>
 
-          {/* Right: Crisp Translucent-Light Sound & EN/VI Controls */}
+          {/* Right: Home gets EN/VI + Start Building CTA; Workspaces keep Sound + EN/VI */}
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const next = !soundEnabled;
-                toggleSound();
-                if (next) playSynthCue('click', true, visualFirstMode);
-              }}
-              aria-pressed={soundEnabled}
-              aria-label={soundEnabled ? t.accessibility.soundOn : t.accessibility.soundOff}
-              title={soundEnabled ? t.accessibility.soundOn : t.accessibility.soundOff}
-              className={`hw-keycap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[13px] font-bold whitespace-nowrap cursor-pointer border border-b-[3px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-                soundEnabled
-                  ? 'bg-white/15 hover:bg-white/24 text-white border-white/25 border-b-black/25'
-                  : 'bg-[#FEF3C7] hover:bg-[#FDE68A] text-[#92400E] border-[#FBBF24] border-b-[#D97706]'
-              }`}
-            >
-              {soundEnabled ? (
-                <Volume2 className="w-4 h-4 text-[#FBBF24]" aria-hidden="true" />
-              ) : (
-                <VolumeX className="w-4 h-4 text-[#D97706]" aria-hidden="true" />
-              )}
-              <span className="hidden sm:inline">
-                {soundEnabled ? t.accessibility.soundOn : t.accessibility.soundOff}
-              </span>
-            </button>
+            {!isHome && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !soundEnabled;
+                  toggleSound();
+                  if (next) playSynthCue('click', true, visualFirstMode);
+                }}
+                aria-pressed={soundEnabled}
+                aria-label={soundEnabled ? t.accessibility.soundOn : t.accessibility.soundOff}
+                title={soundEnabled ? t.accessibility.soundOn : t.accessibility.soundOff}
+                className={`hw-keycap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[13px] font-bold whitespace-nowrap cursor-pointer border border-b-[3px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                  soundEnabled
+                    ? 'bg-white/15 hover:bg-white/24 text-white border-white/25 border-b-black/25'
+                    : 'bg-[#FEF3C7] hover:bg-[#FDE68A] text-[#92400E] border-[#FBBF24] border-b-[#D97706]'
+                }`}
+              >
+                {soundEnabled ? (
+                  <Volume2 className="w-4 h-4 text-[#FBBF24]" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="w-4 h-4 text-[#D97706]" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">
+                  {soundEnabled ? t.accessibility.soundOn : t.accessibility.soundOff}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -155,9 +176,15 @@ export function StudioLayout() {
         </div>
       </header>
 
-      {/* Main Studio Workspace */}
+      {/* Main Content */}
       <main className="flex-1 min-h-0 flex flex-col">
-        {isCad ? <CadGarageWorkspace /> : <ArenaWorkspace />}
+        {isHome ? (
+          <HomeLandingPage />
+        ) : isCad ? (
+          <CadGarageWorkspace />
+        ) : (
+          <ArenaWorkspace />
+        )}
       </main>
     </div>
   );

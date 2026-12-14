@@ -3,8 +3,8 @@ import { DEFAULT_LOCALE, type Locale } from '../i18n';
 import { DEFAULT_EDITOR_MODE, type EditorMode } from '../editor';
 import { DEFAULT_AUDIO_PREFERENCES } from '../utils';
 
-export type StudioWorkspace = 'cad' | 'arena';
-export type ArenaRoomMode = 'sandbox' | 'practice';
+export type StudioWorkspace = 'home' | 'cad' | 'arena';
+export type ArenaRoomMode = 'sandbox' | 'missions';
 export type CodeEditorTheme = 'dark' | 'light';
 
 export const CODE_THEME_STORAGE_KEY = 'duducode-lab:code-theme:v1';
@@ -53,7 +53,7 @@ export const useStudioStore = create<StudioState>((set) => ({
   locale: DEFAULT_LOCALE,
   soundEnabled: DEFAULT_AUDIO_PREFERENCES.soundEnabled,
   visualFirstMode: DEFAULT_AUDIO_PREFERENCES.visualFirstMode,
-  activeWorkspace: 'cad',
+  activeWorkspace: 'home',
   arenaMode: 'sandbox',
   editorMode: DEFAULT_EDITOR_MODE,
   codeTheme: readInitialCodeTheme(),
